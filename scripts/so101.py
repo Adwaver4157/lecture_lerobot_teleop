@@ -575,7 +575,7 @@ def train(
     steps: int = typer.Option(None, "--steps", help="Total number of training steps (lerobot's default depends on the policy)."),
     batch_size: int = typer.Option(None, "--batch-size", help="Training batch size."),
     save_freq: int = typer.Option(None, "--save-freq", help="Save a checkpoint every N steps."),
-    wandb: bool = typer.Option(False, "--wandb/--no-wandb", help="Log to Weights & Biases (needs `wandb login`)."),
+    trackio: bool = typer.Option(False, "--trackio/--no-trackio", help="Log metrics with trackio (lerobot >=0.6 replaced Weights & Biases with it)."),
     push_repo_id: str = typer.Option(None, "--push-repo-id", help="Hub repo to push the trained policy (omit to keep it local)."),
     resume: str = typer.Option(None, "--resume", help="Resume from a checkpoint dir or its train_config.json."),
 ) -> None:
@@ -594,7 +594,7 @@ def train(
         f"--output_dir={output_dir or f'outputs/train/{job}'}",
         f"--job_name={job}",
         f"--policy.device={device or _auto_device()}",
-        f"--wandb.enable={'true' if wandb else 'false'}",
+        f"--trackio.enable={'true' if trackio else 'false'}",
     ]
     if steps is not None:
         cmd.append(f"--steps={steps}")
@@ -619,7 +619,7 @@ def evaluate(
     ctx: typer.Context,
     policy: str = typer.Option(..., "--policy", help="Trained policy: a local checkpoint dir or a Hub repo id."),
     task: str = typer.Option(..., "--task", help="Natural-language task description."),
-    repo_id: str = typer.Option(..., "--repo-id", help="Eval dataset id; should start with 'eval_'. 'name' → prefixed with HF user."),
+    repo_id: str = typer.Option(..., "--repo-id", help="Eval dataset id, e.g. 'eval_test'. 'name' → prefixed with HF user."),
     episodes: int = typer.Option(10, "--episodes"),
     fps: int = typer.Option(30, "--fps"),
     push: bool = typer.Option(False, "--push/--no-push"),
@@ -629,19 +629,15 @@ def evaluate(
     keep_viewer: bool = typer.Option(False, "--keep-viewer", help="Leave the Rerun viewer open after exit (default: close it)."),
     cameras: bool = typer.Option(True, "--cameras/--no-cameras"),
 ) -> None:
-    """Run a trained policy on the follower and record eval episodes (lerobot-record + --policy.path)."""
+    """Run a trained policy on the follower and record eval episodes (lerobot-rollout, episodic strategy)."""
     cfg = _load()
     foll = _require(cfg, "follower")  # the policy drives the follower; no leader needed
     repo = _resolve_repo(repo_id, for_creation=True)
-    name = repo.split("/")[-1]
-    if not name.startswith("eval_"):
-        raise typer.BadParameter(
-            f"lerobot requires eval dataset names to start with 'eval_' (you gave '{name}'). "
-            f"Use e.g. --repo-id eval_test."
-        )
     _maybe_overwrite(repo, overwrite)
+    # lerobot >=0.6: lerobot-record is collection-only; policies are deployed with lerobot-rollout.
     cmd = [
-        "lerobot-record",
+        "lerobot-rollout",
+        "--strategy.type=episodic",
         *_arm_flags("robot", foll),
         f"--policy.path={_resolve_policy(policy)}",
         f"--dataset.repo_id={repo}",
@@ -729,7 +725,7 @@ def policy_test(
     from lerobot.configs.policies import PreTrainedConfig
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
     from lerobot.policies.factory import make_policy, make_pre_post_processors
-    from lerobot.utils.control_utils import predict_action
+    from lerobot.common.control_utils import predict_action
     from lerobot.utils.device_utils import get_safe_torch_device
 
     dev = device or _auto_device()

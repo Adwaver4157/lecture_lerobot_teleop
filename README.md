@@ -61,7 +61,7 @@ run on a remote/Linux GPU box).
 | --- | --- | --- | --- |
 | `python` | `3.12.*` | conda-forge | Required by lerobot 0.5.x |
 | `ffmpeg` | `>=7.0,<8` | conda-forge | Video encode/decode; lerobot's decoder (`torchcodec`) supports ffmpeg ≤ 7 |
-| `lerobot[feetech]` | `==0.5.1` | PyPI | LeRobot + `feetech-servo-sdk` for Feetech motors |
+| `lerobot[feetech,core-scripts,training]` | `==0.7.0` | PyPI | LeRobot + `rustypot` Feetech driver, record/teleop/viz scripts, training |
 
 The pins are explained under [Why these versions?](#why-these-versions) below.
 
@@ -376,7 +376,7 @@ pixi run train --repo-id record-test          # ACT; device auto-detected (mps/c
   `pixi run train --repo-id record-test --steps 20000`). Related: `--batch-size`,
   `--save-freq` (checkpoint every N steps). Any other lerobot flag is forwarded
   too (e.g. `--log_freq=100 --eval_freq=0`).
-- Options: `--policy diffusion|smolvla|…`, `--device cuda|mps|cpu`, `--wandb`,
+- Options: `--policy diffusion|smolvla|…`, `--device cuda|mps|cpu`, `--trackio`,
   `--push-repo-id my_policy`. Resume with
   `pixi run train --resume outputs/train/act_record-test/checkpoints/last`.
 - ACT training takes **hours**. `mps` (Apple Silicon) works but a CUDA GPU or
@@ -392,8 +392,8 @@ pixi run eval \
 ```
 
 - Runs the policy on the **follower only** (no leader) and records eval episodes.
-  The dataset name **must start with `eval_`** (lerobot enforces this) — the tool
-  errors early if it doesn't.
+  Name the dataset `eval_…` by convention. Since lerobot 0.6 this runs `lerobot-rollout`
+  (episodic strategy); `lerobot-record` is collection-only and rejects `eval_` names.
 - `--policy` can be the checkpoint directory (e.g.
   `…/checkpoints/last` or `…/checkpoints/001000`) — the tool appends the
   `pretrained_model` subfolder automatically — or a Hub repo id
@@ -570,8 +570,8 @@ a few pins keep the two solvers compatible:
 - **`ffmpeg < 8`** — lerobot decodes video with `torchcodec`, which only loads
   against ffmpeg 4–7. conda-forge's ffmpeg 8 (`libavutil.60`) fails to load, so
   we pin to the 7.x line (verified: `torchcodec` imports its decoder fine).
-- **`packaging < 26` and `setuptools >= 71, < 81`** (in `[dependencies]`) —
-  lerobot 0.5.1 caps these, but conda-forge would otherwise install newer
+- **`packaging < 27` and `setuptools >= 71, < 85`** (in `[dependencies]`) —
+  lerobot 0.7.0 caps these, but conda-forge would otherwise install newer
   versions; pinning them on the conda side lets the PyPI solve succeed.
 - **glibc ≥ 2.31** (`[system-requirements]`) — required for `rerun-sdk` wheels
   on Linux. Without it, the linux-64 solve silently falls back to a broken

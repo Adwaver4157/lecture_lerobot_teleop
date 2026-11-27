@@ -59,7 +59,7 @@ flowchart TD
 | --- | --- | --- | --- |
 | `python` | `3.12.*` | conda-forge | lerobot 0.5.x が要求 |
 | `ffmpeg` | `>=7.0,<8` | conda-forge | 動画エンコード・デコード。lerobot のデコーダ(`torchcodec`)は ffmpeg ≤ 7 対応 |
-| `lerobot[feetech]` | `==0.5.1` | PyPI | LeRobot 本体 + Feetech モータ用 `feetech-servo-sdk` |
+| `lerobot[feetech,core-scripts,training]` | `==0.7.0` | PyPI | LeRobot 本体 + Feetech 用ドライバ `rustypot`、収録/テレオペ/可視化スクリプト、学習 |
 
 各ピン留めの理由は下の[なぜこのバージョン？](#なぜこのバージョン)を参照してください。
 
@@ -356,7 +356,7 @@ pixi run train --repo-id record-test          # ACT、device は自動判定（m
   `pixi run train --repo-id record-test --steps 20000`）。関連: `--batch-size`、
   `--save-freq`（N ステップごとにチェックポイント保存）。その他の lerobot フラグも素通しできます
   （例: `--log_freq=100 --eval_freq=0`）。
-- オプション: `--policy diffusion|smolvla|…`、`--device cuda|mps|cpu`、`--wandb`、
+- オプション: `--policy diffusion|smolvla|…`、`--device cuda|mps|cpu`、`--trackio`、
   `--push-repo-id my_policy`。再開は
   `pixi run train --resume outputs/train/act_record-test/checkpoints/last`。
 - ACT の学習は**数時間**かかります。`mps`（Apple Silicon）でも動きますが、CUDA GPU や
@@ -371,7 +371,7 @@ pixi run eval \
 ```
 
 - ポリシーを**フォロワーのみ**で実行し（リーダー不要）、評価エピソードを記録します。データセット名は
-  **`eval_` 始まりが必須**（lerobot の仕様）で、満たさないとツールが先回りでエラーにします。
+  慣例として `eval_` 始まりにします。lerobot 0.6 以降は `lerobot-rollout`（episodic strategy）で実行します（`lerobot-record` は収集専用になり `eval_` 名を拒否します）。
 - `--policy` はチェックポイントのディレクトリ（例: `…/checkpoints/last` や `…/checkpoints/001000`）でOK
   — ツールが `pretrained_model` サブフォルダを自動補完します — もしくは Hub のリポジトリ ID
   （例: `your-user/act_record-test`）。ローカルに無く `user/name` 形式でもないパスは、分かりやすい
@@ -532,7 +532,7 @@ LeRobot の依存関係は厳しめで、pixi は conda と PyPI を一緒に解
 - **`ffmpeg < 8`** — lerobot は `torchcodec` で動画をデコードし、これは ffmpeg 4〜7 にしか
   リンクできません。conda-forge の ffmpeg 8（`libavutil.60`）はロードに失敗するため 7.x に固定
   （`torchcodec` のデコーダ import を実機確認済み）。
-- **`packaging < 26` と `setuptools >= 71, < 81`**（`[dependencies]` 内）— lerobot 0.5.1 が
+- **`packaging < 27` と `setuptools >= 71, < 85`**（`[dependencies]` 内）— lerobot 0.7.0 が
   これらに上限を課す一方、conda-forge は新しい版を入れようとします。conda 側でピン留めすることで
   PyPI 側の解決が通ります。
 - **glibc ≥ 2.31**（`[system-requirements]`）— Linux での `rerun-sdk` wheel に必要。これが無いと
