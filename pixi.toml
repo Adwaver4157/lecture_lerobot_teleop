@@ -80,3 +80,14 @@ policy-test = "python scripts/so101.py policy-test"  # offline inference smoke t
 
 # Low-level fallback if you prefer raw lerobot port detection:
 find-port = "lerobot-find-port"
+
+# --- Optional environment: MolmoAct2 (VLA) ---------------------------------
+# Adds the `molmoact2` extra (transformers + peft + scipy) in a separate env so
+# the default hands-on env and its lock stay untouched. Needs an NVIDIA GPU to
+# actually run the model. Use it with:  pixi run -e molmoact2 <task> ...
+# See docs/molmoact2_so101_ja.md.
+[feature.molmoact2.pypi-dependencies]
+lerobot = { version = "==0.7.0", extras = ["molmoact2"] }
+
+[environments]
+molmoact2 = ["molmoact2"]

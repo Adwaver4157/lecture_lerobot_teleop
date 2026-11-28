@@ -635,6 +635,7 @@ def evaluate(
     push: bool = typer.Option(False, "--push/--no-push"),
     overwrite: bool = typer.Option(False, "--overwrite", help="Delete an existing local eval dataset with this id first."),
     max_rel: float = typer.Option(None, "--max-rel", help="Safety cap: max degrees the follower may move per step (e.g. 5). Recommended for autonomous eval to limit sudden motion."),
+    device: str = typer.Option(None, "--device", help="Inference device: cuda / mps / cpu (auto-detected if omitted)."),
     display: bool = typer.Option(True, "--display/--no-display"),
     keep_viewer: bool = typer.Option(False, "--keep-viewer", help="Leave the Rerun viewer open after exit (default: close it)."),
     cameras: bool = typer.Option(True, "--cameras/--no-cameras"),
@@ -664,6 +665,11 @@ def evaluate(
         "--dataset.no_stamp=true",  # keep the name as typed (see `record`), so --overwrite works
     ]
     extra = list(ctx.args)
+    # Without this, lerobot-rollout runs on the device saved in the checkpoint config;
+    # Hub checkpoints such as MolmoAct2 save "cpu", which is always "available".
+    if not any(a.startswith(("--device", "--policy.device")) for a in extra):
+        dev = device or _auto_device()
+        cmd += [f"--device={dev}", f"--policy.device={dev}"]
     _add_cameras_display(cmd, foll, extra, cameras, display)
     _add_max_rel(cmd, extra, max_rel)
     _run(cmd + extra, cleanup_rerun=display and not keep_viewer)

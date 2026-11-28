@@ -378,6 +378,9 @@ pixi run eval \
   — ツールが `pretrained_model` サブフォルダを自動補完します — もしくは Hub のリポジトリ ID
   （例: `your-user/act_record-test`）。ローカルに無く `user/name` 形式でもないパスは、分かりやすい
   エラーで弾きます（タイポ対策）。
+- 推論デバイスは自動で選びます（`cuda` > `mps` > `cpu`）。明示するなら `--device cuda`。
+- 学習済み VLA の **MolmoAct2** をそのまま SO-101 で動かす手順は
+  [docs/molmoact2_so101_ja.md](./docs/molmoact2_so101_ja.md) を参照（別環境 `pixi run -e molmoact2 ...`、NVIDIA GPU 必須）。
 
 3 つとも追加の lerobot フラグをそのまま渡せます（例: `--dataset.episode_time_s=30`）。
 `--no-cameras` / `--no-display` はテレオペと同じ挙動です。
