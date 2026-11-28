@@ -11,6 +11,8 @@ SO-100 / SO-101 のテレオペアームで使う Feetech サーボ SDK を含�
 
 🇬🇧 English version: [README.md](./README.md)
 
+📖 講義資料（Notion）: [日本語](https://app.notion.com/p/37e98350500e8096a12cd72f137c8208) / [English](https://app.notion.com/p/37e98350500e80c4a1a0fe8bf31561a4)
+
 ## 全体像 — どの順で進めるか
 
 ```mermaid

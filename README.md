@@ -11,6 +11,8 @@ which adds the Feetech servo SDK used to drive SO-100 / SO-101 teleop arms.
 
 🇯🇵 日本語版は [README_ja.md](./README_ja.md) を参照してください。
 
+📖 Lecture notes (Notion): [English](https://app.notion.com/p/37e98350500e80c4a1a0fe8bf31561a4) / [日本語](https://app.notion.com/p/37e98350500e8096a12cd72f137c8208)
+
 ## Overview — what runs in what order
 
 ```mermaid
