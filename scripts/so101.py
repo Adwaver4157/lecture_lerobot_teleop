@@ -551,6 +551,9 @@ def record(
         f"--dataset.single_task={task}",
         f"--dataset.fps={fps}",
         f"--dataset.push_to_hub={'true' if push else 'false'}",
+        # lerobot >=0.6 appends a date-time tag to repo_id on creation; keep the name as typed so
+        # viz / drop / upload / train can find the dataset by the same --repo-id.
+        "--dataset.no_stamp=true",
     ]
     if resume:
         cmd.append("--resume=true")
@@ -619,7 +622,7 @@ def evaluate(
     ctx: typer.Context,
     policy: str = typer.Option(..., "--policy", help="Trained policy: a local checkpoint dir or a Hub repo id."),
     task: str = typer.Option(..., "--task", help="Natural-language task description."),
-    repo_id: str = typer.Option(..., "--repo-id", help="Eval dataset id, e.g. 'eval_test'. 'name' → prefixed with HF user."),
+    repo_id: str = typer.Option(..., "--repo-id", help="Rollout dataset id; the name must start with 'rollout_' (e.g. 'rollout_test'). 'name' → prefixed with HF user."),
     episodes: int = typer.Option(10, "--episodes"),
     fps: int = typer.Option(30, "--fps"),
     push: bool = typer.Option(False, "--push/--no-push"),
@@ -630,6 +633,11 @@ def evaluate(
     cameras: bool = typer.Option(True, "--cameras/--no-cameras"),
 ) -> None:
     """Run a trained policy on the follower and record eval episodes (lerobot-rollout, episodic strategy)."""
+    if not repo_id.split("/", 1)[-1].startswith("rollout_"):
+        raise typer.BadParameter(
+            "lerobot-rollout only accepts dataset names starting with 'rollout_' "
+            f"(e.g. --repo-id rollout_{repo_id.split('/', 1)[-1]})."
+        )
     cfg = _load()
     foll = _require(cfg, "follower")  # the policy drives the follower; no leader needed
     repo = _resolve_repo(repo_id, for_creation=True)
@@ -643,8 +651,10 @@ def evaluate(
         f"--dataset.repo_id={repo}",
         f"--dataset.num_episodes={episodes}",
         f"--dataset.single_task={task}",
+        f"--fps={fps}",  # control-loop rate; must match the dataset fps
         f"--dataset.fps={fps}",
         f"--dataset.push_to_hub={'true' if push else 'false'}",
+        "--dataset.no_stamp=true",  # keep the name as typed (see `record`), so --overwrite works
     ]
     extra = list(ctx.args)
     _add_cameras_display(cmd, foll, extra, cameras, display)

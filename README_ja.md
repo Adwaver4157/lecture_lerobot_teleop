@@ -131,7 +131,7 @@ pixi run viz    --repo-id record-test --episode 0   # エピソードを Rerun �
 pixi run upload --repo-id record-test               # ローカルのデータセットを Hub へ
 pixi run train  --repo-id record-test
 pixi run eval   --policy outputs/train/act_record-test/checkpoints/last/pretrained_model \
-                --task "Grab the cube" --repo-id eval_record-test
+                --task "Grab the cube" --repo-id rollout_record-test
 ```
 
 ## 4. カメラの接続確認
@@ -355,7 +355,7 @@ pixi run train --repo-id record-test          # ACT、device は自動判定（m
 - 学習量: `--steps N` で総学習ステップ数を指定します（例:
   `pixi run train --repo-id record-test --steps 20000`）。関連: `--batch-size`、
   `--save-freq`（N ステップごとにチェックポイント保存）。その他の lerobot フラグも素通しできます
-  （例: `--log_freq=100 --eval_freq=0`）。
+  （例: `--log_freq=100 --env_eval_freq=0`）。
 - オプション: `--policy diffusion|smolvla|…`、`--device cuda|mps|cpu`、`--trackio`、
   `--push-repo-id my_policy`。再開は
   `pixi run train --resume outputs/train/act_record-test/checkpoints/last`。
@@ -367,11 +367,11 @@ pixi run train --repo-id record-test          # ACT、device は自動判定（m
 ```bash
 pixi run eval \
   --policy outputs/train/act_record-test/checkpoints/last/pretrained_model \
-  --task "Grab the black cube" --repo-id eval_record-test --episodes 10
+  --task "Grab the black cube" --repo-id rollout_record-test --episodes 10
 ```
 
 - ポリシーを**フォロワーのみ**で実行し（リーダー不要）、評価エピソードを記録します。データセット名は
-  慣例として `eval_` 始まりにします。lerobot 0.6 以降は `lerobot-rollout`（episodic strategy）で実行します（`lerobot-record` は収集専用になり `eval_` 名を拒否します）。
+  **必ず `rollout_` 始まり**にします。lerobot 0.6 以降は `lerobot-rollout`（episodic strategy）で実行し、それ以外の名前は拒否されます（`lerobot-record` は収集専用になり `eval_` 名を拒否します）。
 - `--policy` はチェックポイントのディレクトリ（例: `…/checkpoints/last` や `…/checkpoints/001000`）でOK
   — ツールが `pretrained_model` サブフォルダを自動補完します — もしくは Hub のリポジトリ ID
   （例: `your-user/act_record-test`）。ローカルに無く `user/name` 形式でもないパスは、分かりやすい

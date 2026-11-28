@@ -135,7 +135,7 @@ pixi run viz    --repo-id record-test --episode 0   # visualize an episode in a 
 pixi run upload --repo-id record-test               # push the local dataset to the Hub
 pixi run train  --repo-id record-test
 pixi run eval   --policy outputs/train/act_record-test/checkpoints/last/pretrained_model \
-                --task "Grab the cube" --repo-id eval_record-test
+                --task "Grab the cube" --repo-id rollout_record-test
 ```
 
 ## 4. Check connected cameras
@@ -375,7 +375,7 @@ pixi run train --repo-id record-test          # ACT; device auto-detected (mps/c
 - Training length: `--steps N` sets the total number of training steps (e.g.
   `pixi run train --repo-id record-test --steps 20000`). Related: `--batch-size`,
   `--save-freq` (checkpoint every N steps). Any other lerobot flag is forwarded
-  too (e.g. `--log_freq=100 --eval_freq=0`).
+  too (e.g. `--log_freq=100 --env_eval_freq=0`).
 - Options: `--policy diffusion|smolvla|…`, `--device cuda|mps|cpu`, `--trackio`,
   `--push-repo-id my_policy`. Resume with
   `pixi run train --resume outputs/train/act_record-test/checkpoints/last`.
@@ -388,12 +388,13 @@ pixi run train --repo-id record-test          # ACT; device auto-detected (mps/c
 ```bash
 pixi run eval \
   --policy outputs/train/act_record-test/checkpoints/last/pretrained_model \
-  --task "Grab the black cube" --repo-id eval_record-test --episodes 10
+  --task "Grab the black cube" --repo-id rollout_record-test --episodes 10
 ```
 
 - Runs the policy on the **follower only** (no leader) and records eval episodes.
-  Name the dataset `eval_…` by convention. Since lerobot 0.6 this runs `lerobot-rollout`
-  (episodic strategy); `lerobot-record` is collection-only and rejects `eval_` names.
+  The dataset name **must start with `rollout_`**. Since lerobot 0.6 this runs `lerobot-rollout`
+  (episodic strategy), which rejects any other name; `lerobot-record` is collection-only and
+  rejects `eval_` names.
 - `--policy` can be the checkpoint directory (e.g.
   `…/checkpoints/last` or `…/checkpoints/001000`) — the tool appends the
   `pretrained_model` subfolder automatically — or a Hub repo id
