@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from enum import Enum
 from pathlib import Path
@@ -652,7 +653,9 @@ def evaluate(
     _maybe_overwrite(repo, overwrite)
     # lerobot >=0.6: lerobot-record is collection-only; policies are deployed with lerobot-rollout.
     cmd = [
-        "lerobot-rollout",
+        # = lerobot-rollout, but loads weights on CPU first so large policies (MolmoAct2) fit a 16 GB GPU.
+        sys.executable,
+        str(Path(__file__).with_name("rollout_cpu_load.py")),
         "--strategy.type=episodic",
         *_arm_flags("robot", foll),
         f"--policy.path={_resolve_policy(policy)}",
