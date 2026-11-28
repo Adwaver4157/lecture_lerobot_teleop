@@ -84,11 +84,13 @@ def _require(cfg: dict, role: str) -> dict:
 
 def _cameras_arg(cams: dict) -> str:
     """Render a saved cameras dict into lerobot's draccus CLI form."""
-    parts = [
-        f"{name}: {{type: {c['type']}, index_or_path: {c['index_or_path']}, "
-        f"width: {c['width']}, height: {c['height']}, fps: {c['fps']}}}"
-        for name, c in cams.items()
-    ]
+    parts = []
+    for name, c in cams.items():
+        fourcc = f", fourcc: {c['fourcc']}" if c.get("fourcc") else ""
+        parts.append(
+            f"{name}: {{type: {c['type']}, index_or_path: {c['index_or_path']}, "
+            f"width: {c['width']}, height: {c['height']}, fps: {c['fps']}{fourcc}}}"
+        )
     return "{ " + ", ".join(parts) + "}"
 
 
@@ -293,6 +295,9 @@ def set_camera(
     width: int = typer.Option(640, help="Requested frame width."),
     height: int = typer.Option(480, help="Requested frame height."),
     fps: int = typer.Option(30, help="Requested frames per second."),
+    fourcc: str = typer.Option(
+        None, help="Pixel format, e.g. 'MJPG'. Fixes 'failed to set fps' at higher resolutions on some USB webcams."
+    ),
     remove: bool = typer.Option(False, "--remove", help="Remove this camera instead of adding it."),
 ) -> None:
     """Attach (or remove) an OpenCV camera on the follower; `teleop` shows it automatically."""
@@ -303,6 +308,8 @@ def set_camera(
         cams.pop(name, None)
     else:
         cams[name] = {"type": "opencv", "index_or_path": index, "width": width, "height": height, "fps": fps}
+        if fourcc:
+            cams[name]["fourcc"] = fourcc
     foll["cameras"] = cams
     _save(cfg)
     typer.secho(f"follower cameras: {foll['cameras'] or '(none)'}", fg="green")
