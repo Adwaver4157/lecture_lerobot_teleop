@@ -404,7 +404,7 @@ pixi run eval \
   valid `user/name` id is rejected with a clear message (catches typos).
 - The inference device is auto-detected (`cuda` > `mps` > `cpu`); force it with `--device cuda`.
 - To run the pretrained **MolmoAct2** VLA zero-shot on an SO-101, see
-  [docs/molmoact2_so101_ja.md](./docs/molmoact2_so101_ja.md) (Japanese; separate env `pixi run -e molmoact2 ...`, NVIDIA GPU required).
+  [docs/molmoact2_so101.md](./docs/molmoact2_so101.md) (separate env `pixi run -e molmoact2 ...`, NVIDIA GPU required).
 
 All three forward extra lerobot flags (e.g. `--dataset.episode_time_s=30`), and
 `--no-cameras` / `--no-display` behave as in `teleop`.

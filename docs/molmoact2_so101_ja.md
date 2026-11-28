@@ -1,5 +1,7 @@
 # MolmoAct2（SO-100/101 用）を実機で動かす手順
 
+🇬🇧 English version: [molmoact2_so101.md](./molmoact2_so101.md)
+
 学習済みの VLA「MolmoAct2」を、自分でデータを集めずにそのまま SO-101 で動かす（ゼロショット）ための手順です。
 使うチェックポイントは [`lerobot/MolmoAct2-SO100_101-LeRobot`](https://huggingface.co/lerobot/MolmoAct2-SO100_101-LeRobot) です。
 
