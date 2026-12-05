@@ -17,7 +17,7 @@ SO-100 / SO-101 のテレオペアームで使う Feetech サーボ SDK を含�
 
 実習では、組み立てが完了し、各モーターに ID 1〜6 を割り当てた leader と follower を使います。準備が必要な場合は、実習前に次の手順を参照してください。
 
-- モーターの ID が未設定の場合は、手順 1〜2 で環境を構築してから、[モーター ID の設定手順](docs/motor_setup_ja.md)に従って設定してください。
+- モーターの ID が未設定の場合は、[モーター ID の設定手順](docs/motor_setup_ja.md)に従って設定してください。
 - アームが未組み立ての場合は、機種に対応する LeRobot 公式の組み立て手順に従ってください。[SO-101](https://huggingface.co/docs/lerobot/en/so101) / [SO-100](https://huggingface.co/docs/lerobot/so100)
 
 ## 実習の流れ
@@ -168,9 +168,9 @@ pixi run arms                 # 保存内容を確認
 キャリブレーション `id`（既定 `my_awesome_leader_arm` / `my_awesome_follower_arm`）も保存します。
 自分で決めたい場合は `--id NAME` を渡してください。
 
-### 5.2 両アームの応答を確認する（IDの書き込みなし）
+### 5.2 両アームの応答を確認する
 
-**組み立て・ID設定済みのアームは、IDを振り直さないでください。** PCを変えた場合も同じです。
+両アームを接続し、それぞれのモーターの応答と関節位置を確認します。
 
 ```bash
 pixi run check follower
@@ -178,10 +178,8 @@ pixi run check leader
 ```
 
 - 両方ともID 1〜6が応答し、関節位置が範囲内 → 5.3へ進みます。
-- 一部でも `NO RESPONSE` → ここで止め、電源・ケーブル・ポートを確認して再チェックします。無応答だけではID未設定と判断できません。
-- 範囲外、または設定状況が不明 → IDを変更せず講師に確認します。
-
-未設定・交換モータのID書き込みは[講師向けの別手順](docs/motor_setup_ja.md)に分けています。
+- 一部でも `NO RESPONSE` → ここで止め、電源・ケーブル・ポートを確認して再チェックします。
+- 範囲外、または設定状況が不明 → 講師に確認します。
 
 ### 5.3 確認・キャリブレーション・テレオペ
 
@@ -237,7 +235,7 @@ pixi run set-camera front --remove   # カメラを外す
 #### テレオペエラー: `Failed to write 'Lock' on id_=N … There is no status packet!`
 
 そのバス上のモータが応答していません。`pixi run check <role>` でどれか（`NO RESPONSE`）が分かります。
-電源・配線・ポートを確認し、再度 `check` します。無応答だけを理由にIDを変更しないでください。
+電源・配線・ポートを確認し、再度 `check` します。
 
 #### キャリブレーションエラー: `Magnitude <N> exceeds 2047`
 
@@ -251,7 +249,7 @@ pixi run set-camera front --remove   # カメラを外す
 
 1. **原因の関節を特定して中央へ寄せる。** `pixi run check <role>` で `OUT OF RANGE` の関節が分かります。
    その関節を可動域の中央（`true_pos` が 0/4095 ではなく 2047 付近）へ動かし、再キャリブレーションします。
-2. 接続と関節位置を再確認し、解決しなければ講師に相談します。IDは変更しません。
+2. 接続と関節位置を再確認し、解決しなければ講師に相談します。
 3. **ホーンを付け直す。** ある関節がどうしても中央に届かない場合、サーボホーン／ギアが中心からずれて
    組まれています。SO-101 の組立ガイドに従い、関節を中央にした状態で付け直してください。
 
@@ -610,7 +608,7 @@ pixi update lerobot    # 特定のパッケージだけ更新
 ├── pixi.toml          # 環境定義（編集するのはこちら）
 ├── pixi.lock          # 全プラットフォーム向けの解決済みバージョン（編集せずコミット）
 ├── scripts/
-│   └── so101.py       # アーム CLI: set-port/check/setup-motors/calibrate/teleop + record/replay/viz/upload/train/eval
+│   └── so101.py       # アーム CLI: set-port/check/calibrate/teleop + record/replay/viz/upload/train/eval
 ├── .so101_arms.json   # 役割ごとの保存ポート（git 管理外・set-port で生成）
 ├── README.md          # 英語版
 └── README_ja.md       # このファイル

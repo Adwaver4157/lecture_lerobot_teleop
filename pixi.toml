@@ -63,7 +63,7 @@ set-port = "python scripts/so101.py find-port"       # usage: pixi run set-port 
 arms = "python scripts/so101.py show"                # show registered arms
 check = "python scripts/so101.py check"              # usage: pixi run check leader | follower
 set-camera = "python scripts/so101.py set-camera"    # usage: pixi run set-camera front --index 0
-setup-motors = "python scripts/so101.py setup-motors"  # usage: pixi run setup-motors leader | follower
+setup-motors = "python scripts/so101.py setup-motors"
 calibrate = "python scripts/so101.py calibrate"      # usage: pixi run calibrate leader | follower
 teleop = "python scripts/so101.py teleop"            # uses both saved arms; no args needed
 

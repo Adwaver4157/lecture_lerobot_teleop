@@ -17,7 +17,7 @@ which adds the Feetech servo SDK used to drive SO-100 / SO-101 teleop arms.
 
 The lab assumes both the leader and follower are assembled and the six motors on each arm have IDs 1–6. Complete any outstanding preparation before class.
 
-- If motor IDs have yet to be assigned, set up the environment in steps 1–2, then follow the [motor ID setup guide](docs/motor_setup.md).
+- If motor IDs have yet to be assigned, follow the [motor ID setup guide](docs/motor_setup.md).
 - If an arm still needs assembly, follow the official LeRobot instructions for your model. [SO-101](https://huggingface.co/docs/lerobot/en/so101) / [SO-100](https://huggingface.co/docs/lerobot/so100)
 
 ## Lab workflow
@@ -175,9 +175,9 @@ unplug it, so it always picks the right one. It also stores a calibration `id`
 (default `my_awesome_leader_arm` / `my_awesome_follower_arm`); pass `--id NAME`
 to choose your own.
 
-### 5.2 Check both arms without writing motor IDs
+### 5.2 Check both arms
 
-**Keep the existing IDs on preconfigured arms**, even when switching computers.
+Connect both arms and check motor responses and joint positions on each.
 
 ```bash
 pixi run check follower
@@ -185,10 +185,8 @@ pixi run check leader
 ```
 
 - IDs 1–6 respond on both arms and positions are in range → continue to 5.3.
-- Any `NO RESPONSE` → stop, check power, cables and ports, then repeat the check. Silence alone cannot establish that IDs are unassigned.
-- Out of range or unsure of setup history → ask the instructor. Leave IDs unchanged.
-
-For unconfigured or replacement motors, see the [instructor procedure](docs/motor_setup.md).
+- Any `NO RESPONSE` → stop, check power, cables and ports, then repeat the check.
+- Out of range or unsure of setup history → ask the instructor.
 
 ### 5.3 Check, calibrate, teleoperate
 
@@ -245,7 +243,7 @@ Official guide: <https://huggingface.co/docs/lerobot>.
 #### Teleop error: `Failed to write 'Lock' on id_=N … There is no status packet!`
 
 A motor on that bus did not answer. `pixi run check <role>` shows which one
-(`NO RESPONSE`). Check power, cables and port, then repeat the check. Leave IDs unchanged.
+(`NO RESPONSE`). Check power, cables and port, then repeat the check.
 
 #### Calibration error: `Magnitude <N> exceeds 2047`
 
@@ -260,7 +258,7 @@ Fix it in this order:
 1. **Find the offending joint and re-center it.** `pixi run check <role>` flags
    any joint as `OUT OF RANGE`. Move that joint toward the middle of its travel
    (so `true_pos` is near 2047, not near 0 or 4095) and re-run calibration.
-2. Recheck connections and joint positions. Ask the instructor if the error persists. Leave IDs unchanged.
+2. Recheck connections and joint positions. Ask the instructor if the error persists.
 3. **Remount the horn.** If a joint physically cannot reach a centered position,
    its servo horn/gear was assembled off-center — loosen it and remount with the
    joint at mid-range, following the SO-101 assembly guide.
@@ -654,7 +652,7 @@ for everyone.
 ├── pixi.toml          # environment definition (edit this)
 ├── pixi.lock          # resolved versions for every platform (commit, don't edit)
 ├── scripts/
-│   └── so101.py       # arm CLI: set-port/check/setup-motors/calibrate/teleop + record/replay/viz/upload/train/eval
+│   └── so101.py       # arm CLI: set-port/check/calibrate/teleop + record/replay/viz/upload/train/eval
 ├── .so101_arms.json   # saved per-role ports (git-ignored, created by set-port)
 ├── README.md          # this file
 └── README_ja.md       # Japanese version
