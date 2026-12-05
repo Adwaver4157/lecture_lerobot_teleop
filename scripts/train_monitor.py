@@ -4,6 +4,11 @@ import csv, datetime, json, logging, os, subprocess, sys, time
 from pathlib import Path
 
 def worker():
+    if "--policy.device=mps" in sys.argv:
+        import torch
+        if not torch.backends.mps.is_available():
+            raise SystemExit("MPS unavailable. Stopping without CPU fallback.")
+        torch.ones(1, device="mps").sum().item()
     from lerobot.scripts.lerobot_train import main, MetricsTracker
     original = logging.getLogRecordFactory()
     with open(Path(os.environ["ACT_LOG_DIR"]) / "metrics.csv", "x", buffering=1) as f:
@@ -21,6 +26,27 @@ def worker():
             return record
         logging.setLogRecordFactory(capture)
         main()
+
+def forecast(run, model):
+    with (run/"metrics.csv").open() as f:
+        rows = list(csv.DictReader(f))
+    if [int(r["steps"]) for r in rows] != list(range(1,101)):
+        return
+    cfg = model/"checkpoints/last/pretrained_model/train_config.json"
+    if not cfg.exists():
+        return
+    device = json.loads(cfg.read_text())["policy"]["device"]
+    total = float((run/"train.log").read_text().split("elapsed_s=")[-1].strip())
+    rate = (float(rows[-1]["elapsed_s"])-float(rows[9]["elapsed_s"]))/90
+    lines = [f"{device} | steps 11–100: {rate:.3f} s/step", "steps   epochs   time (h:mm:ss)"]
+    for n in (100,150,1000,5000,10000):
+        seconds = round(total + (n-100)*rate)
+        epochs = n*float(rows[-1]["epochs"])/100
+        lines.append(f"{n:5}   {epochs:6.2f}   {datetime.timedelta(seconds=seconds)}  " +
+                     ("measured" if n==100 else "estimated"))
+    report = chr(10).join(lines)
+    print(report)
+    (run/"forecast.txt").write_text(report)
 
 def launch(cmd):
     """Keep logs separate so LeRobot can validate/create its own output_dir."""
@@ -57,6 +83,15 @@ def launch(cmd):
             code = 130
         finally:
             print(f"\nexit_code={code} elapsed_s={time.monotonic()-start:.3f}", file=log)
+    if code == 0 and (run/"metrics.csv").exists():
+        try:
+            from dashboard import build
+            model = next((Path(a.split("=",1)[1]) for a in reversed(args)
+                          if a.startswith("--output_dir=")), run/"model")
+            build(run, model)
+            forecast(run, model)
+        except Exception as exc:
+            print("Report generation failed:", exc, file=sys.stderr)
     return code
 
 if __name__ == "__main__":
