@@ -351,7 +351,7 @@ def check(role: Role) -> None:
     typer.echo("")
     if missing:
         typer.secho(f"Not responding: {', '.join(missing)} — check the daisy-chain cable/power to those", fg="red")
-        typer.secho("motors, and that their IDs were assigned (pixi run lerobot-setup-motors ...).", fg="red")
+        typer.secho("motors and verify the port. No response alone does not justify changing IDs.", fg="red")
     if stale:
         typer.echo(f"Stale Homing_Offset (≠0) on: {', '.join(stale)} — leftover from a previous calibration;")
         typer.echo("lerobot-calibrate resets these before reading, so it is normally fine.")
@@ -380,6 +380,14 @@ def setup_motors(
     when prompted (same per-motor primitive the full flow uses, exposed for fixing one joint).
     """
     info = _require(_load(), role.value)
+    if motor is not None and not motor.strip():
+        raise typer.BadParameter("--motor must specify a target.")
+    scope = motor or "ALL"
+    phrase = f"WRITE {role.value} {scope}"
+    typer.secho(f"Motor ID write / ID書き込み: {role.value} | {info['port']} | {scope}", fg="yellow")
+    typer.echo("Configured arm? Press Enter to cancel. 設定済みなら Enter で中止。")
+    if typer.prompt(f"Type '{phrase}' to proceed", default="", show_default=False) != phrase:
+        raise typer.Abort()
     if not motor:
         p = ROLE_META[role.value]["prefix"]
         cmd = [

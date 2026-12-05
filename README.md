@@ -18,8 +18,8 @@ which adds the Feetech servo SDK used to drive SO-100 / SO-101 teleop arms.
 ```mermaid
 flowchart TD
     A["Install pixi + pixi install (Step 1-2)"] --> B["set-port leader and follower (5.1)"]
-    B --> C{"check: all 6 motors respond? (5.2)"}
-    C -->|"no / fresh arm"| D["setup-motors — assign IDs (5.2 Branch B)"]
+    B --> C{"IDs 1–6 respond and in range on both arms? (5.2)"}
+    C -->|"no"| D["Check connections and positions / ask instructor"]
     D --> C
     C -->|"yes"| E["calibrate leader and follower (5.3)"]
     E --> F["set-camera — optional (4, 5.4)"]
@@ -46,7 +46,6 @@ run on a remote/Linux GPU box).
 | Command | Plug in | Notes |
 | --- | --- | --- |
 | `set-port leader` / `follower` | that **one** arm's USB | you'll be asked to *unplug* it to detect the port — connect one at a time |
-| `setup-motors <role>` | the arm's controller + **motor power**, then motors **one at a time** | follow the prompts |
 | `check` / `calibrate <role>` | that arm's USB **+ motor power** | |
 | `teleop`, `record` | **both** arms' USB + **both powered** + cameras' USB | leader=teleop, follower=robot |
 | `eval`, `replay` | **follower** USB + power (+ cameras for eval) | no leader — the policy/recording drives the follower |
@@ -125,7 +124,6 @@ pixi run set-port leader      # detect & save the leader's serial port (and id)
 pixi run set-port follower    # same for the follower
 pixi run arms                 # show the registered arms
 pixi run check follower       # per-motor diagnostic on the saved port
-pixi run setup-motors leader  # assign motor IDs using the saved port
 pixi run set-camera front --index 0  # attach a camera to the follower (see Step 5.4)
 pixi run calibrate leader     # calibrate using the saved port/id
 pixi run teleop               # teleoperate (+ cameras in a viewer) — no args!
@@ -171,8 +169,8 @@ connection and permissions.
 
 `scripts/so101.py` (wrapped as pixi tasks) lets you **register each arm once by
 role**, after which no command needs a port or id. The saved ports live in
-`.so101_arms.json` (git-ignored, machine-local). The flow for a fresh arm is
-**register port → assign motor IDs → calibrate → teleoperate**.
+`.so101_arms.json` (git-ignored, machine-local). The flow for a configured arm is
+**register port → check both arms → calibrate → teleoperate**.
 
 > The default device types are `so101_leader` / `so101_follower`. For SO-100 or
 > Koch arms, pass `--type` when registering, e.g.
@@ -191,53 +189,20 @@ unplug it, so it always picks the right one. It also stores a calibration `id`
 (default `my_awesome_leader_arm` / `my_awesome_follower_arm`); pass `--id NAME`
 to choose your own.
 
-### 5.2 Assign motor IDs — only if needed
+### 5.2 Check both arms without writing motor IDs
 
-Whether you need this depends on the arm's state. **Run `check` first to find out:**
-
-```bash
-pixi run check follower    # and: pixi run check leader
-```
-
-Then pick the branch that matches the output:
-
-#### Branch A — IDs already assigned (e.g. a pre-configured arm, or you did this before)
-
-All six motors print a row with the right id (no `NO RESPONSE`). **Skip
-setup-motors entirely** and go straight to 5.3 (calibrate).
-
-#### Branch B — fresh arm / near-initial state (IDs not set yet)
-
-Feetech servos all ship with the **same default id (1)**, so on a blank arm
-`check` shows mostly `NO RESPONSE` (only id 1 answers, often garbled). Assign each
-motor its id (1–6) and baud rate **once** — it walks you through plugging the
-motors in **one at a time**:
+**Keep the existing IDs on preconfigured arms**, even when switching computers.
 
 ```bash
-pixi run setup-motors follower
-pixi run setup-motors leader
+pixi run check follower
+pixi run check leader
 ```
 
-Then re-run `pixi run check <role>` — all six should now respond.
+- IDs 1–6 respond on both arms and positions are in range → continue to 5.3.
+- Any `NO RESPONSE` → stop, check power, cables and ports, then repeat the check. Silence alone cannot establish that IDs are unassigned.
+- Out of range or unsure of setup history → ask the instructor. Leave IDs unchanged.
 
-**Re-assign just one (or a few) motors** instead of all six — useful when only a
-couple were wrong. Connect **only that motor** to the bus when prompted:
-
-```bash
-pixi run setup-motors follower --motor 2      # by id
-pixi run setup-motors follower --motor shoulder_lift   # by name
-pixi run setup-motors follower --motor 2,4    # a few, one at a time
-```
-
-(The plain `lerobot-setup-motors` CLI only does all six; `--motor` exposes
-lerobot's per-motor primitive.)
-
-> **A few motors missing (e.g. ids 2 and 4) but others fine?** That's *not* the
-> blank-arm case — the ids exist but those motors aren't answering. It's almost
-> always the **daisy-chain cable or power** to those joints (reseat the connectors
-> on each side of the missing motor, confirm the arm is powered), or those motors
-> were never assigned (re-run `setup-motors <role>`). See the "Teleop error … no
-> status packet" note below.
+For unconfigured or replacement motors, see the [instructor procedure](docs/motor_setup.md).
 
 ### 5.3 Check, calibrate, teleoperate
 
@@ -294,9 +259,7 @@ Official guide: <https://huggingface.co/docs/lerobot>.
 #### Teleop error: `Failed to write 'Lock' on id_=N … There is no status packet!`
 
 A motor on that bus did not answer. `pixi run check <role>` shows which one
-(`NO RESPONSE`). It is almost always the **daisy-chain cable or power** to that
-motor, or an **ID that was never assigned** (re-run `pixi run setup-motors
-<role>`). Reseat the cable, confirm the arm is powered, then retry.
+(`NO RESPONSE`). Check power, cables and port, then repeat the check. Leave IDs unchanged.
 
 #### Calibration error: `Magnitude <N> exceeds 2047`
 
@@ -311,9 +274,7 @@ Fix it in this order:
 1. **Find the offending joint and re-center it.** `pixi run check <role>` flags
    any joint as `OUT OF RANGE`. Move that joint toward the middle of its travel
    (so `true_pos` is near 2047, not near 0 or 4095) and re-run calibration.
-2. **Power-cycle + re-run setup.** Unplug motor power and USB, replug, then
-   `pixi run setup-motors <role>` to clear any stale `Homing_Offset` from a
-   previous run.
+2. Recheck connections and joint positions. Ask the instructor if the error persists. Leave IDs unchanged.
 3. **Remount the horn.** If a joint physically cannot reach a centered position,
    its servo horn/gear was assembled off-center — loosen it and remount with the
    joint at mid-range, following the SO-101 assembly guide.

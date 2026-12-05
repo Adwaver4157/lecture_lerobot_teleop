@@ -18,8 +18,8 @@ SO-100 / SO-101 のテレオペアームで使う Feetech サーボ SDK を含�
 ```mermaid
 flowchart TD
     A["pixi をインストール + pixi install (Step 1-2)"] --> B["set-port leader と follower (5.1)"]
-    B --> C{"check: 6モータすべて応答? (5.2)"}
-    C -->|"いいえ / 新品"| D["setup-motors — ID振り (5.2 分岐B)"]
+    B --> C{"両アームのID 1〜6が応答し範囲内？ (5.2)"}
+    C -->|"いいえ"| D["接続・関節位置を確認 / 講師に相談"]
     D --> C
     C -->|"はい"| E["calibrate leader と follower (5.3)"]
     E --> F["set-camera — 任意 (4, 5.4)"]
@@ -45,7 +45,6 @@ flowchart TD
 | コマンド | 接続するもの | メモ |
 | --- | --- | --- |
 | `set-port leader` / `follower` | その**片方**のアームの USB | 検出のため「抜いて」と促されます。1本ずつ接続 |
-| `setup-motors <role>` | アーム基板 + **モータ電源**、モータは**1個ずつ** | 画面の指示に従う |
 | `check` / `calibrate <role>` | そのアームの USB **+ モータ電源** | |
 | `teleop`, `record` | **両方**のアームの USB + **両方通電** + カメラ USB | leader=teleop, follower=robot |
 | `eval`, `replay` | **follower** の USB + 電源（eval はカメラも） | leader 不要 — ポリシー/録画が follower を駆動 |
@@ -121,7 +120,6 @@ pixi run set-port leader      # リーダーのシリアルポート(と id)を�
 pixi run set-port follower    # フォロワーも同様
 pixi run arms                 # 登録済みのアームを表示
 pixi run check follower       # 保存済みポートでモータ診断
-pixi run setup-motors leader  # 保存済みポートでモータID振り
 pixi run set-camera front --index 0  # フォロワーにカメラを付ける（5.4 参照）
 pixi run calibrate leader     # 保存済み port/id でキャリブレーション
 pixi run teleop               # 両アームでテレオペ（+ビューアにカメラ表示）— 引数不要!
@@ -166,7 +164,7 @@ pixi run find-cameras opencv --record-time-s 2 --output-dir outputs/cam_check
 
 `scripts/so101.py`（pixi タスク化済み）を使うと、**役割ごとにアームを一度登録**するだけで、
 以降のコマンドに port も id も書かずに済みます。保存先は `.so101_arms.json`（git 管理外・端末ローカル）。
-新品アームの流れは **ポート登録 → モータID振り → キャリブレーション → テレオペ** です。
+設定済みアームの流れは **ポート登録 → 両アームの応答確認 → キャリブレーション → テレオペ** です。
 
 > デフォルトの type は `so101_leader` / `so101_follower`。SO-100 や Koch の場合は登録時に
 > `--type` を渡します。例: `pixi run set-port leader --type so100_leader`。
@@ -183,49 +181,20 @@ pixi run arms                 # 保存内容を確認
 キャリブレーション `id`（既定 `my_awesome_leader_arm` / `my_awesome_follower_arm`）も保存します。
 自分で決めたい場合は `--id NAME` を渡してください。
 
-### 5.2 モータID を振る — 必要な場合だけ
+### 5.2 両アームの応答を確認する（IDの書き込みなし）
 
-必要かどうかはアームの状態次第です。**まず `check` で状態を確認**します:
-
-```bash
-pixi run check follower    # leader も: pixi run check leader
-```
-
-出力に応じて分岐します:
-
-#### 分岐A — ID が既に振られている（設定済みアーム、または以前に実施済み）
-
-6 個すべてが正しい id の行を表示（`NO RESPONSE` 無し）。**setup-motors は不要**なので、
-そのまま 5.3（キャリブレーション）へ進みます。
-
-#### 分岐B — 新品/ほぼ初期状態（ID 未設定）
-
-Feetech サーボは**全て同じ既定 id（1）**で出荷されるため、白紙のアームでは `check` がほぼ
-`NO RESPONSE`（id 1 だけが応答、しばしば文字化け）になります。各モータへ id（1〜6）と
-ボーレートを**一度だけ**書き込みます。モータを**1 個ずつ**接続するよう案内されます:
+**組み立て・ID設定済みのアームは、IDを振り直さないでください。** PCを変えた場合も同じです。
 
 ```bash
-pixi run setup-motors follower
-pixi run setup-motors leader
+pixi run check follower
+pixi run check leader
 ```
 
-その後 `pixi run check <role>` を再実行 → 6 個すべて応答すればOK。
+- 両方ともID 1〜6が応答し、関節位置が範囲内 → 5.3へ進みます。
+- 一部でも `NO RESPONSE` → ここで止め、電源・ケーブル・ポートを確認して再チェックします。無応答だけではID未設定と判断できません。
+- 範囲外、または設定状況が不明 → IDを変更せず講師に確認します。
 
-**特定のモータだけ振り直す**こともできます（一部だけ間違っていた時に便利）。プロンプトで
-**そのモータだけ**をバスに接続してください:
-
-```bash
-pixi run setup-motors follower --motor 2      # id 指定
-pixi run setup-motors follower --motor shoulder_lift   # 名前指定
-pixi run setup-motors follower --motor 2,4    # 複数（1個ずつ）
-```
-
-（素の `lerobot-setup-motors` CLI は全6個のみ。`--motor` は lerobot の単体モータ用プリミティブを公開したものです。）
-
-> **一部だけ（例: id 2 と 4）欠落し、他は正常な場合**は、白紙アームのケースでは**ありません**
-> （id は存在するが応答していない）。ほぼ**そのモータへの配線または電源**が原因です（欠落モータの
-> 両側コネクタを挿し直し、通電を確認）。あるいは未割り当てなら `setup-motors <role>` を再実行。
-> 下の「Teleop error … no status packet」も参照。
+未設定・交換モータのID書き込みは[講師向けの別手順](docs/motor_setup_ja.md)に分けています。
 
 ### 5.3 確認・キャリブレーション・テレオペ
 
@@ -281,8 +250,7 @@ pixi run set-camera front --remove   # カメラを外す
 #### テレオペエラー: `Failed to write 'Lock' on id_=N … There is no status packet!`
 
 そのバス上のモータが応答していません。`pixi run check <role>` でどれか（`NO RESPONSE`）が分かります。
-原因はほぼ、そのモータへの**デイジーチェーン配線または電源**、もしくは**ID 未割り当て**
-（`pixi run setup-motors <role>` で再設定）です。ケーブルを挿し直し、通電を確認してから再試行します。
+電源・配線・ポートを確認し、再度 `check` します。無応答だけを理由にIDを変更しないでください。
 
 #### キャリブレーションエラー: `Magnitude <N> exceeds 2047`
 
@@ -296,8 +264,7 @@ pixi run set-camera front --remove   # カメラを外す
 
 1. **原因の関節を特定して中央へ寄せる。** `pixi run check <role>` で `OUT OF RANGE` の関節が分かります。
    その関節を可動域の中央（`true_pos` が 0/4095 ではなく 2047 付近）へ動かし、再キャリブレーションします。
-2. **電源を入れ直して setup をやり直す。** モータ電源と USB を抜き差しし、`pixi run setup-motors <role>`
-   を再実行して、前回の残留 `Homing_Offset` をクリアします。
+2. 接続と関節位置を再確認し、解決しなければ講師に相談します。IDは変更しません。
 3. **ホーンを付け直す。** ある関節がどうしても中央に届かない場合、サーボホーン／ギアが中心からずれて
    組まれています。SO-101 の組立ガイドに従い、関節を中央にした状態で付け直してください。
 
