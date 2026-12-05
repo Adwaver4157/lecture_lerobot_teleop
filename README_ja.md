@@ -13,32 +13,19 @@ SO-100 / SO-101 のテレオペアームで使う Feetech サーボ SDK を含�
 
 📖 講義資料（Notion）: [日本語](https://app.notion.com/p/37e98350500e8096a12cd72f137c8208) / [English](https://app.notion.com/p/37e98350500e80c4a1a0fe8bf31561a4)
 
-## 全体像 — どの順で進めるか
+## 実習前の準備
 
-```mermaid
-flowchart TD
-    A["pixi をインストール + pixi install (Step 1-2)"] --> B["set-port leader と follower (5.1)"]
-    B --> C{"両アームのID 1〜6が応答し範囲内？ (5.2)"}
-    C -->|"いいえ"| D["接続・関節位置を確認 / 講師に相談"]
-    D --> C
-    C -->|"はい"| E["calibrate leader と follower (5.3)"]
-    E --> F["set-camera — 任意 (4, 5.4)"]
-    F --> G["teleop — 操作とカメラ確認 (5)"]
-    G --> H["record でデータ収集 (6.1)"]
-    H --> I["viz / replay で確認 (6.4)"]
-    I --> J{"エピソードOK?"}
-    J -->|"いいえ"| K["drop で削除 + record --resume (6.4)"]
-    K --> I
-    J -->|"はい"| L["train — Linux/GPU 可 (6.2)"]
-    L --> M["policy-test — オフライン・ロボット不要 (6.5)"]
-    M --> N["eval — 実機で評価 (6.3)"]
+実習では、組み立てが完了し、各モーターに ID 1〜6 を割り当てた leader と follower を使います。準備が必要な場合は、実習前に次の手順を参照してください。
 
-    classDef nohw fill:#eef,stroke:#88a;
-    class A,H,I,K,L,M nohw;
-```
+- モーターの ID が未設定の場合は、手順 1〜2 で環境を構築してから、[モーター ID の設定手順](docs/motor_setup_ja.md)に従って設定してください。
+- アームが未組み立ての場合は、機種に対応する LeRobot 公式の組み立て手順に従ってください。[SO-101](https://huggingface.co/docs/lerobot/en/so101) / [SO-100](https://huggingface.co/docs/lerobot/so100)
 
-初回は **Step 1–3 を一度だけ**実施 → アームの立ち上げ（Step 5）を腕ごとに → 以降は
-データ収集→学習→評価のループ（Step 6）。青いボックスは**ロボット不要**（リモート/Linux GPU で実行可）。
+## 実習の流れ
+
+1. 実習用 PC に環境を構築します（手順 1〜3）。
+2. 両アームのポートを登録し、モーターの応答と関節位置を確認してからキャリブレーションします（手順 5.1〜5.3）。
+3. テレオペで動作を確認し、操作を収録して録画を確認します（手順 5、6.1、6.4）。
+4. 収録データでポリシーを学習し、オフラインでテストしてから実機で評価します（手順 6.2、6.5、6.3）。
 
 ### いつ何を接続するか
 

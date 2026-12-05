@@ -13,33 +13,19 @@ which adds the Feetech servo SDK used to drive SO-100 / SO-101 teleop arms.
 
 📖 Lecture notes (Notion): [English](https://app.notion.com/p/37e98350500e80c4a1a0fe8bf31561a4) / [日本語](https://app.notion.com/p/37e98350500e8096a12cd72f137c8208)
 
-## Overview — what runs in what order
+## Before the lab
 
-```mermaid
-flowchart TD
-    A["Install pixi + pixi install (Step 1-2)"] --> B["set-port leader and follower (5.1)"]
-    B --> C{"IDs 1–6 respond and in range on both arms? (5.2)"}
-    C -->|"no"| D["Check connections and positions / ask instructor"]
-    D --> C
-    C -->|"yes"| E["calibrate leader and follower (5.3)"]
-    E --> F["set-camera — optional (4, 5.4)"]
-    F --> G["teleop — verify control + cameras (5)"]
-    G --> H["record a dataset (6.1)"]
-    H --> I["viz / replay — inspect (6.4)"]
-    I --> J{"episodes good?"}
-    J -->|"no"| K["drop bad + record --resume (6.4)"]
-    K --> I
-    J -->|"yes"| L["train — Linux/GPU ok (6.2)"]
-    L --> M["policy-test — offline, no robot (6.5)"]
-    M --> N["eval on the robot (6.3)"]
+The lab assumes both the leader and follower are assembled and the six motors on each arm have IDs 1–6. Complete any outstanding preparation before class.
 
-    classDef nohw fill:#eef,stroke:#88a;
-    class A,H,I,K,L,M nohw;
-```
+- If motor IDs have yet to be assigned, set up the environment in steps 1–2, then follow the [motor ID setup guide](docs/motor_setup.md).
+- If an arm still needs assembly, follow the official LeRobot instructions for your model. [SO-101](https://huggingface.co/docs/lerobot/en/so101) / [SO-100](https://huggingface.co/docs/lerobot/so100)
 
-First time? Do **Steps 1–3 once**, then the hardware bring-up (Step 5) per arm,
-then loop the data→train→eval cycle (Step 6). Blue boxes need **no robot** (can
-run on a remote/Linux GPU box).
+## Lab workflow
+
+1. Set up the environment on the lab computer (steps 1–3).
+2. Register both ports, check motor responses and joint positions, then calibrate both arms (steps 5.1–5.3).
+3. Verify teleoperation, record demonstrations and inspect the recordings (steps 5, 6.1 and 6.4).
+4. Train the policy, test it offline and evaluate it on the robot (steps 6.2, 6.5 and 6.3).
 
 ### What to connect, and when
 

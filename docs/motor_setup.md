@@ -2,6 +2,8 @@
 
 Leave configured arms unchanged. Use assembly or replacement records to confirm which motors require programming. The examples use follower. Substitute leader when appropriate.
 
+After running `pixi install` on the setup computer, register the port for the arm you are preparing (e.g. `pixi run set-port follower`). For an SO-100, specify the arm type as described in step 5.1.
+
 - One replacement (ID 2, shoulder_lift) — `pixi run setup-motors follower --motor 2`
 - Only if all six are unconfigured — `pixi run setup-motors follower`
 
