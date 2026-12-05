@@ -491,6 +491,9 @@ def _kill_new_rerun(before: set[int]) -> None:
 def _run(cmd: list[str], cleanup_rerun: bool = False) -> None:
     typer.secho("$ " + " ".join(cmd), fg="blue")
     before = _rerun_pids() if cleanup_rerun else set()
+    if cmd[0] == "lerobot-train":
+        from train_monitor import launch
+        raise typer.Exit(launch(cmd))
     rc = subprocess.run(cmd).returncode
     if cleanup_rerun:
         _kill_new_rerun(before)

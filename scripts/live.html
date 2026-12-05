@@ -1,0 +1,72 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>LeRobot | 学習ログ</title>
+<style>*{box-sizing:border-box}body{margin:auto;padding:28px 4%;max-width:1320px;background:#f3f5fa;color:#182641;font:15px system-ui}header{color:#4659ad;font-weight:700;letter-spacing:.09em}h1{margin:8px 0;font-size:30px}aside{position:sticky;top:0;background:#182641;color:white;padding:13px 18px;border-radius:12px;display:flex;align-items:center;gap:16px;flex-wrap:wrap;z-index:1}input{accent-color:#9fbaff}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,410px),1fr));gap:16px}article{background:white;border:1px solid #dde2ee;border-radius:16px;padding:16px}b{font-size:17px}output{display:block;color:#455570;font:14px monospace;margin:8px 0}svg{width:100%;display:block;cursor:crosshair}text{font:13px system-ui;fill:#536480}polyline{fill:none;stroke-linejoin:round}p{line-height:1.7}</style>
+<style>select{padding:7px;border-radius:6px;font-size:14px}output{min-height:20px}#state{color:#146858}svg{touch-action:pan-y}</style>
+<header>LEROBOT / LOCAL MONITOR</header><h1>学習モニター</h1>
+<label>実行履歴　<select id="runs"><option value="">最新の実行を追う</option></select></label>
+<p id="meta"></p><p id="state">接続中…</p>
+<aside><label>移動平均 <span id="size">10</span> 点 <input id="smooth" type="range" min="1" max="50" value="10"></label><strong id="step"></strong></aside>
+<p>横軸は学習ステップ。薄線は記録値、濃線は直近の記録値の平均です。カーソルを合わせると全グラフが連動します。</p><main id="charts"></main>
+<script>
+const $=id=>document.getElementById(id), list=$('runs'), smooth=$('smooth');
+const labels={loss:'総 loss',l1_loss:'動作予測の L1 誤差',kld_loss:'KL 項（重み付け前）',grad_norm:'勾配ノルム',step_s:'1ステップの時間（秒）',dataloading_s:'読み込み時間（秒）',samples_per_s:'処理速度（サンプル/秒）',lr:'学習率'};
+let rows=[],active='',tag='',historyKey='',timer,seq=0,hover=null;
+const fmt=v=>v==null?'—':Number(v.toPrecision(5)).toString();
+function draw(){
+ const grid=$('charts'),w=+smooth.value;
+ $('size').textContent=w;grid.replaceChildren();$('step').textContent='';
+ if(!rows.length)return;
+ const n=rows.length,x=rows.map(r=>70+405*(r.steps-rows[0].steps)/(rows[n-1].steps-rows[0].steps||1)),cards=[];
+ function show(i){
+ $('step').textContent='Step '+rows[i].steps+'　·　経過 '+fmt(rows[i].elapsed_s)+' 秒';
+ cards.forEach(f=>f(i));
+ }
+ for(const [key,title] of Object.entries(labels)){
+ if(!(key in rows[0]))continue;
+ const v=rows.map(r=>r[key]),hi=v.reduce((a,b)=>Math.max(a,b),0)*1.05||1,y=a=>168-152*a/hi;
+ let sum=0,count=0;
+ const avg=v.map((a,i)=>{if(a!=null){sum+=a;count++}if(i>=w&&v[i-w]!=null){sum-=v[i-w];count--}return count?sum/count:null});
+ const color=['#3856c4','#007e76','#ab4a1c','#8743ae'][cards.length%4];
+ let g='';
+ for(let j=0;j<=4;j++){
+ const a=hi*j/4;
+ g+='<path d="M70 '+y(a)+'h405" stroke="#e4e8ef"/><text x="62" y="'+(y(a)+4)+'" text-anchor="end">'+Number(a.toPrecision(3))+'</text>';
+ }
+ for(const i of new Set([0,1,2,3,4].map(j=>Math.round(j*(n-1)/4))))
+ g+='<text x="'+x[i]+'" y="192" text-anchor="middle">'+rows[i].steps+'</text>';
+ for(const a of [v,avg]){
+ const d=a.map((t,i)=>t==null?'':(i&&a[i-1]!=null?'L':'M')+x[i].toFixed(2)+' '+y(t).toFixed(2)).join('');
+ g+='<path fill="none" stroke="'+color+'" stroke-width="2" opacity="'+(a===v?.32:1)+'" d="'+d+'"/>';
+ }
+ const card=document.createElement('article');
+ card.innerHTML='<b>'+title+'</b><output></output><svg viewBox="0 0 510 202">'+g+'<line y1="16" y2="168" stroke="#8795ad" stroke-dasharray="4 3"/><circle r="4" fill="'+color+'"/></svg>';
+ grid.append(card);
+ const [out,s,l,dot]=['output','svg','line','circle'].map(t=>card.querySelector(t));
+ cards.push(i=>{out.textContent='記録値 '+fmt(v[i])+'　平均 '+fmt(avg[i]);for(const k of ['x1','x2'])l.setAttribute(k,x[i]);dot.setAttribute('cx',x[i]);dot.setAttribute('cy',v[i]==null?-10:y(v[i]))});
+ s.onpointermove=e=>{const r=s.getBoundingClientRect(),p=510*(e.clientX-r.left)/r.width;hover=x.reduce((b,a,i)=>Math.abs(a-p)<Math.abs(x[b]-p)?i:b,0);show(hover)};
+ s.onpointerleave=()=>{hover=null;show(n-1)};
+ }
+ show(Math.min(hover??n-1,n-1));
+}
+async function poll(){
+ clearTimeout(timer);const id=++seq;
+ try{
+ const names=await (await fetch('/runs')).json();
+ if(id!==seq)return;
+ if(names.join()!==historyKey){
+ const prev=list.value;list.length=1;names.forEach(n=>list.add(new Option(n,n)));list.value=names.includes(prev)?prev:'';historyKey=names.join();
+ }
+ const name=list.value||names[0];
+ if(name!==active){active=name;tag='';hover=null;rows=[];draw();$('meta').textContent=''}
+ if(!name){$('state').textContent='学習ログを待っています';return}
+ const r=await fetch('/run/'+name,{headers:tag?{'If-None-Match':tag}:{}});
+ if(id!==seq||r.status===304)return;
+ if(!r.ok)throw Error(r.status);
+ const d=await r.json();if(id!==seq)return;
+ rows=d.rows;draw();tag=r.headers.get('ETag');
+ $('meta').textContent=name+'　 |　'+d.label;
+ $('state').textContent=d.status+'　·　'+(rows.at(-1)?.steps??0)+' / '+d.target+' steps　·　'+(d.elapsed==null?'ログを監視中':'総時間 '+d.elapsed.toFixed(1)+' 秒')+'　·　2秒ごとに確認';
+ }catch(e){if(id===seq){tag='';$('state').textContent='読み込み失敗 · 再接続中 '+e.message}}
+ finally{if(id===seq)timer=setTimeout(poll,2000)}
+}
+smooth.oninput=draw;list.onchange=poll;poll();
+</script></html>

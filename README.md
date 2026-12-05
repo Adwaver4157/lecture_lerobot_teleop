@@ -712,3 +712,15 @@ for everyone.
 ├── README.md          # this file
 └── README_ja.md       # Japanese version
 ```
+
+## Local training monitor
+
+Each `pixi run train` invocation, including resumes, writes `metrics.csv` and
+`train.log` under `outputs/logs/<timestamp>/`. Checkpoint locations are unchanged.
+Use a fresh `--output-dir` for a new run. Metrics are logged every step by
+default. Pass `--log_freq=10` for less frequent interval averages.
+
+Run `pixi run dashboard` in another terminal to open the Japanese-language
+[local monitor](http://127.0.0.1:8765). It polls every two seconds.
+Use `pixi run dashboard 8766` to change ports and Ctrl+C to stop.
+Review logs before sharing as they contain arguments and local paths.

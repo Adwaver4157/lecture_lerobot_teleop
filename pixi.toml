@@ -74,6 +74,7 @@ replay = "python scripts/so101.py replay"            # usage: pixi run replay --
 viz = "python scripts/so101.py viz"                  # usage: pixi run viz --repo-id name --episode 0
 drop = "python scripts/so101.py drop"                # usage: pixi run drop --repo-id name --episodes 0,2
 upload = "python scripts/so101.py upload"            # usage: pixi run upload --repo-id name  (existing local dataset)
+dashboard = "python scripts/monitor.py"
 train = "python scripts/so101.py train"              # usage: pixi run train --repo-id name [--policy act]
 eval = "python scripts/so101.py eval"                # usage: pixi run eval --policy <ckpt> --task "..." --repo-id eval_name
 policy-test = "python scripts/so101.py policy-test"  # offline inference smoke test (no robot needed)
