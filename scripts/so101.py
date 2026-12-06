@@ -9,8 +9,16 @@ Register each arm once by role (leader / follower) and the port + id are saved t
     pixi run calibrate leader     # lerobot-calibrate with the saved settings
     pixi run teleop               # lerobot-teleoperate with both saved arms
 
-Extra flags after `calibrate` / `teleop` are forwarded to the underlying lerobot
-command, e.g. `pixi run teleop --robot.cameras='{...}' --display-data=true`.
+A bimanual pair is registered per side and driven with `--bimanual`:
+
+    pixi run set-port follower --side left     # likewise right, and the two leaders
+    pixi run teleop --bimanual
+
+The registry mirrors lerobot's own config: every saved field is rendered as the
+`--robot.<field>` / `--teleop.<field>` flag of the same name, so any official option
+can be stored with `set-option` / `set-camera --opt` instead of being typed each time.
+Extra flags after a command are forwarded to the underlying lerobot command, e.g.
+`pixi run teleop --robot.cameras='{...}' --display-data=true`.
 """
 
 from __future__ import annotations
@@ -18,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -30,6 +39,7 @@ import typer
 
 from lerobot.motors import Motor, MotorNormMode
 from lerobot.motors.feetech import FeetechMotorsBus
+from lerobot.utils.constants import HF_LEROBOT_ROBOT_URDFS, ROBOT_URDFS_BUCKET_ID
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / ".so101_arms.json"
 
@@ -51,12 +61,59 @@ class Role(str, Enum):
     follower = "follower"
 
 
+class Side(str, Enum):
+    left = "left"
+    right = "right"
+
+
 # Per-role defaults: lerobot CLI flag prefix, device type, and a default id whose
-# calibration is reused across runs.
+# calibration is reused across runs. The `bi_*` values are the bimanual counterparts;
+# a bimanual pair is stored under the registry key `bi_<role>`.
 ROLE_META: dict[str, dict[str, str]] = {
-    "leader": {"prefix": "teleop", "type": "so101_leader", "id": "my_awesome_leader_arm"},
-    "follower": {"prefix": "robot", "type": "so101_follower", "id": "my_awesome_follower_arm"},
+    "leader": {
+        "prefix": "teleop",
+        "type": "so101_leader",
+        "id": "my_awesome_leader_arm",
+        "bi_type": "bi_so_leader",
+        "bi_id": "bimanual_leader",
+    },
+    "follower": {
+        "prefix": "robot",
+        "type": "so101_follower",
+        "id": "my_awesome_follower_arm",
+        "bi_type": "bi_so_follower",
+        "bi_id": "bimanual_follower",
+    },
 }
+
+# End-effector mode: the SO-101 URDF (+ meshes) from lerobot's official bucket, see `ee-setup`.
+URDF_DIR = HF_LEROBOT_ROBOT_URDFS / "so101"
+URDF_NAME = "so101_new_calib.urdf"
+
+# Remote inference: the server and the robot must name the same convention for what the
+# numbers mean. Joint space only: a server checks the action names against the robot's joints.
+SEMANTICS_JOINTS = "so_follower.joint_position_degrees"
+POLICY_SERVER_PORT = 7447  # lerobot's default (`--inference.endpoint=tcp/127.0.0.1:7447`)
+
+# How each policy is fine-tuned from its official base model: "path" loads config + weights
+# (`--policy.path`); "pretrained_path" builds the config from the dataset and loads only the
+# weights (`--policy.type` + `--policy.pretrained_path`). GR00T is absent on purpose: it
+# fetches its base model itself (`policy.base_model_path`).
+POLICY_BASES: dict[str, tuple[str, str]] = {
+    "smolvla": ("path", "lerobot/smolvla_base"),
+    "pi0": ("pretrained_path", "lerobot/pi0_base"),
+    "pi05": ("pretrained_path", "lerobot/pi05_base"),
+}
+# Importable modules a policy needs beyond the base install.
+POLICY_MODULES: dict[str, list[str]] = {
+    "diffusion": ["diffusers"],
+    "smolvla": ["transformers", "num2words", "accelerate"],
+    "pi0": ["transformers", "scipy", "sentencepiece"],
+    "pi05": ["transformers", "scipy", "sentencepiece"],
+    "pi0_fast": ["transformers", "scipy", "sentencepiece"],
+    "groot": ["transformers", "peft", "diffusers", "timm"],
+}
+SO_JOINTS: list[str] = [f"{name}.pos" for name in MOTOR_IDS]
 
 app = typer.Typer(add_completion=False, help="Register SO-101 arms by role and drive them without typing ports.")
 
@@ -83,35 +140,192 @@ def _require(cfg: dict, role: str) -> dict:
     return cfg[role]
 
 
+def _bi_key(role: str) -> str:
+    return f"bi_{role}"
+
+
+def _arm_keys(info: dict) -> list[str]:
+    """Per-arm sub-configs of a bimanual entry (`left_arm_config`, `right_arm_config`); none for a single arm."""
+    return [k for k in info if k.endswith("_arm_config")]
+
+
+def _unregistered(role: str, side: Side) -> typer.BadParameter:
+    return typer.BadParameter(
+        f"bimanual {role} ({side.value}) is not registered yet. Run: pixi run set-port {role} --side {side.value}"
+    )
+
+
+def _entry(cfg: dict, role: str, bimanual: bool = False) -> dict:
+    """The registry entry a command drives: the single arm, or the bimanual pair (both sides required)."""
+    if not bimanual:
+        return _require(cfg, role)
+    info = cfg.get(_bi_key(role), {})
+    for side in Side:
+        if not info.get(f"{side.value}_arm_config", {}).get("port"):
+            raise _unregistered(role, side)
+    return info
+
+
+def _arm(cfg: dict, role: str, side: Side | None) -> dict:
+    """One physical arm as a single-arm entry (type / port / id).
+
+    For a side of a bimanual pair the id is `<pair id>_<side>`: lerobot's bimanual classes build
+    their two arms with exactly that id and the single-arm calibration directory, so calibrating
+    one side as a single arm writes the file the pair later loads.
+    """
+    if side is None:
+        return _require(cfg, role)
+    info = cfg.get(_bi_key(role), {})
+    arm = info.get(f"{side.value}_arm_config", {})
+    if not arm.get("port"):
+        raise _unregistered(role, side)
+    return {"type": ROLE_META[role]["type"], "port": arm["port"], "id": f"{info['id']}_{side.value}"}
+
+
+def _holder(cfg: dict, role: str, side: Side | None, bimanual: bool) -> tuple[dict, str]:
+    """Where an option or camera is stored, with a label for messages: the single arm, the
+    bimanual pair (`--bimanual`), or one arm of the pair (`--side`)."""
+    if side is not None:
+        _arm(cfg, role, side)  # raises unless that side is registered
+        return cfg[_bi_key(role)][f"{side.value}_arm_config"], f"bimanual {role} ({side.value})"
+    if bimanual:
+        if _bi_key(role) not in cfg:
+            raise _unregistered(role, Side.left)
+        return cfg[_bi_key(role)], f"bimanual {role}"
+    return _require(cfg, role), role
+
+
+def _parse_value(text: str) -> object:
+    """`5` -> 5, `true` -> True, `{"a": 1}` -> dict; anything that is not JSON stays a string."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
+def _parse_pairs(pairs: list[str] | None) -> dict[str, object]:
+    out: dict[str, object] = {}
+    for pair in pairs or []:
+        key, sep, value = pair.partition("=")
+        if not sep or not key:
+            raise typer.BadParameter(f"expected KEY=VALUE, got '{pair}'")
+        out[key] = _parse_value(value)
+    return out
+
+
+_YAML_WORDS = {"true", "false", "null", "yes", "no", "on", "off"}
+
+
+def _yaml(value: object) -> str:
+    """Inline YAML as draccus reads it on the command line (`{a: 1, b: [x, y]}`)."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if value is None:
+        return "null"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{k}: {_yaml(v)}" for k, v in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(_yaml(v) for v in value) + "]"
+    if isinstance(value, str):
+        # Quote whatever YAML would not read back as this same string: a serial number such as
+        # "0123456789" must not become an int, a path or a name with spaces must stay whole.
+        plain = re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value) and value.lower() not in _YAML_WORDS
+        return value if plain else json.dumps(value)
+    return str(value)
+
+
+def _scalar(value: object) -> str:
+    """A flag value: strings as they are (`--robot.port=/dev/tty...`), structures as inline YAML."""
+    return value if isinstance(value, str) else _yaml(value)
+
+
+def _device_flags(prefix: str, info: dict) -> list[str]:
+    """Render a registry entry as lerobot flags, one per saved field; `*_arm_config` entries nest.
+
+    Cameras are left to `_camera_flags`, so that `--no-cameras` can drop them.
+    """
+    flags = [f"--{prefix}.type={info['type']}"] if "type" in info else []
+    for key, value in info.items():
+        if key in ("type", "cameras"):
+            continue
+        if key.endswith("_arm_config"):
+            flags += _device_flags(f"{prefix}.{key}", value)
+        else:
+            flags.append(f"--{prefix}.{key}={_scalar(value)}")
+    return flags
+
+
 def _cameras_arg(cams: dict) -> str:
     """Render a saved cameras dict into lerobot's draccus CLI form."""
-    parts = []
-    for name, c in cams.items():
-        fourcc = f", fourcc: {c['fourcc']}" if c.get("fourcc") else ""
-        parts.append(
-            f"{name}: {{type: {c['type']}, index_or_path: {c['index_or_path']}, "
-            f"width: {c['width']}, height: {c['height']}, fps: {c['fps']}{fourcc}}}"
-        )
-    return "{ " + ", ".join(parts) + "}"
+    return "{ " + ", ".join(f"{name}: {_yaml(c)}" for name, c in cams.items()) + "}"
+
+
+def _camera_flags(prefix: str, info: dict, extra: list[str]) -> list[str]:
+    """`--robot.cameras` (and per-arm `--robot.<side>_arm_config.cameras`) unless the user passed their own."""
+    flags = []
+    for path, holder in [("", info), *((f"{k}.", info[k]) for k in _arm_keys(info))]:
+        flag = f"--{prefix}.{path}cameras"
+        if holder.get("cameras") and not any(a.startswith(flag) for a in extra):
+            flags.append(f"{flag}={_cameras_arg(holder['cameras'])}")
+    return flags
 
 
 PASSTHROUGH = {"allow_extra_args": True, "ignore_unknown_options": True}
 
 
 def _add_cameras_display(cmd: list[str], foll: dict, extra: list[str], cameras: bool, display: bool) -> None:
-    """Append the follower's `--robot.cameras` and `--display_data` unless the user passed their own."""
-    user_cams = any(a.startswith("--robot.cameras") for a in extra)
+    """Append the follower's cameras and `--display_data` unless the user passed their own."""
     user_disp = any(a.startswith(("--display_data", "--display-data")) for a in extra)
-    if cameras and foll.get("cameras") and not user_cams:
-        cmd.append(f"--robot.cameras={_cameras_arg(foll['cameras'])}")
+    if cameras:
+        cmd += _camera_flags("robot", foll, extra)
     if display and not user_disp:
         cmd.append("--display_data=true")
 
 
-def _add_max_rel(cmd: list[str], extra: list[str], max_rel: float | None) -> None:
+def _add_max_rel(cmd: list[str], foll: dict, extra: list[str], max_rel: float | None) -> None:
     """Cap how far the follower may move per control step (degrees), for a gentler, safer motion."""
-    if max_rel is not None and not any(a.startswith("--robot.max_relative_target") for a in extra):
-        cmd.append(f"--robot.max_relative_target={max_rel}")
+    if max_rel is None:
+        return
+    for path in [f"{k}." for k in _arm_keys(foll)] or [""]:
+        flag = f"--robot.{path}max_relative_target"
+        if not any(a.startswith(flag) for a in extra):
+            cmd.append(f"{flag}={max_rel}")
+
+
+def _urdf_path(urdf: str | None = None) -> str:
+    path = Path(urdf) if urdf else URDF_DIR / URDF_NAME
+    if not path.is_file():
+        raise typer.BadParameter(f"URDF not found at {path}. Download it once with: pixi run ee-setup")
+    return str(path)
+
+
+def _launch(target: str, ee: bool, urdf: str | None, bimanual: bool, cpu_load: bool = False) -> list[str]:
+    """The command to start: the lerobot CLI itself, or the end-effector launcher wrapping it."""
+    if not ee:
+        return [target]
+    if bimanual:
+        raise typer.BadParameter("--ee is single-arm only: lerobot's SO kinematic steps handle one arm.")
+    launcher = [sys.executable, str(Path(__file__).with_name("ee_launch.py")), "--urdf", _urdf_path(urdf)]
+    return [*launcher, *(["--cpu-load"] if cpu_load else []), target]
+
+
+def _ee_flags(ee: bool, extra: list[str], **devices: dict) -> list[str]:
+    """The kinematics take joint angles in degrees: pin `use_degrees` on every device in EE mode."""
+    flags = []
+    for prefix, info in devices.items() if ee else ():
+        if info.get("use_degrees") is False:
+            raise typer.BadParameter(f"--ee needs degrees, but use_degrees=false is saved for the {info.get('type')}.")
+        flag = f"--{prefix}.use_degrees"
+        if "use_degrees" not in info and not any(a.startswith(flag) for a in extra):
+            flags.append(f"{flag}=true")
+    return flags
+
+
+def _missing_modules(policy: str) -> list[str]:
+    """Modules POLICY needs that this environment lacks (empty for the policies of the base install)."""
+    from importlib.util import find_spec
+
+    return [m for m in POLICY_MODULES.get(policy, []) if find_spec(m) is None]
 
 
 def _hf_user() -> str | None:
@@ -231,21 +445,15 @@ def _auto_device() -> str:
     return "cpu"
 
 
-@app.command("find-port")
-def find_port(
-    role: Role,
-    id: str = typer.Option(None, help="Calibration id to store (defaults to a per-role name)."),
-    type: str = typer.Option(None, help="lerobot device type (defaults to so101_leader/so101_follower)."),
-) -> None:
-    """Detect the serial port of the ROLE board by unplugging it, then save it."""
-    meta = ROLE_META[role.value]
+def _detect_port(label: str) -> str:
+    """Find the serial port of the LABEL board by having the user unplug it."""
     before = _ports()
     if not before:
         typer.secho("No serial ports found at all — is anything connected?", fg="red")
         raise typer.Exit(1)
 
     typer.echo(f"Currently connected ports: {sorted(before)}")
-    typer.echo(f"Unplug the USB cable of the {role.value} board, then press Enter...")
+    typer.echo(f"Unplug the USB cable of the {label} board, then press Enter...")
     input()
 
     removed: set[str] = set()
@@ -259,72 +467,162 @@ def find_port(
         typer.secho("No port disappeared. Did you unplug the right board?", fg="red")
         raise typer.Exit(1)
     if len(removed) > 1:
-        typer.secho(f"Multiple ports disappeared ({sorted(removed)}). Unplug only the {role.value}.", fg="red")
+        typer.secho(f"Multiple ports disappeared ({sorted(removed)}). Unplug only the {label}.", fg="red")
         raise typer.Exit(1)
 
     port = removed.pop()
-    typer.echo(f"Reconnect the {role.value} cable now, then press Enter...")
+    typer.echo(f"Reconnect the {label} cable now, then press Enter...")
     input()
+    return port
+
+
+SIDE_OPTION = typer.Option(None, "--side", help="left / right: this arm of a bimanual pair.")
+BIMANUAL_OPTION = typer.Option(False, "--bimanual", help="Use the bimanual pair registered with --side.")
+EE_OPTION = typer.Option(False, "--ee", help="End-effector (Cartesian) space instead of joints; single arm. Needs `ee-setup` once.")
+URDF_OPTION = typer.Option(None, "--urdf", help="URDF for --ee (default: the SO-101 one from `ee-setup`).")
+
+
+@app.command("find-port")
+def find_port(
+    role: Role,
+    side: Side = SIDE_OPTION,
+    id: str = typer.Option(None, help="Calibration id to store (defaults to a per-role name)."),
+    type: str = typer.Option(None, help="lerobot device type (defaults to so101_* / bi_so_* with --side)."),
+) -> None:
+    """Detect the serial port of the ROLE board by unplugging it, then save it."""
+    meta = ROLE_META[role.value]
+    label = f"{side.value} {role.value}" if side else role.value
+    port = _detect_port(label)
 
     cfg = _load()
-    cfg[role.value] = {
-        "port": port,
-        "id": id or cfg.get(role.value, {}).get("id") or meta["id"],
-        "type": type or cfg.get(role.value, {}).get("type") or meta["type"],
-    }
+    key = _bi_key(role.value) if side else role.value
+    prev = cfg.get(key, {})
+    if side:
+        # Same layout as lerobot's bimanual config: ports live in `<side>_arm_config`.
+        entry = {
+            "type": type or prev.get("type") or meta["bi_type"],
+            "id": id or prev.get("id") or meta["bi_id"],
+            **{k: v for k, v in prev.items() if k not in ("type", "id")},
+        }
+        entry[f"{side.value}_arm_config"] = {**prev.get(f"{side.value}_arm_config", {}), "port": port}
+    else:
+        entry = {
+            **prev,  # keep cameras and options saved earlier
+            "port": port,
+            "id": id or prev.get("id") or meta["id"],
+            "type": type or prev.get("type") or meta["type"],
+        }
+    cfg[key] = entry
     _save(cfg)
-    typer.secho(f"Saved {role.value}: {cfg[role.value]}  ->  {CONFIG_PATH.name}", fg="green")
+    typer.secho(f"Saved {label}: {entry}  ->  {CONFIG_PATH.name}", fg="green")
+
+
+def _describe(info: dict, indent: str) -> None:
+    """Print the options and cameras saved on one entry (or on one arm of a pair)."""
+    options = {k: v for k, v in info.items() if k not in ("type", "id", "port", "cameras") and not k.endswith("_arm_config")}
+    if options:
+        typer.echo(f"{indent}options: " + "  ".join(f"{k}={_scalar(v)}" for k, v in options.items()))
+    for name, c in info.get("cameras", {}).items():
+        typer.echo(f"{indent}camera '{name}': {_yaml(c)}")
 
 
 @app.command()
 def show() -> None:
-    """Print the registered arms and cameras."""
+    """Print the registered arms, options and cameras."""
     cfg = _load()
     if not cfg:
         typer.echo("No arms registered yet. Run: pixi run set-port leader / follower")
         return
-    for role, info in cfg.items():
-        typer.echo(f"{role:9s} port={info['port']}  id={info['id']}  type={info['type']}")
-        for name, c in info.get("cameras", {}).items():
-            typer.echo(f"          camera '{name}': index={c['index_or_path']} {c['width']}x{c['height']}@{c['fps']} ({c['type']})")
+    for key, info in cfg.items():
+        port = f"port={info['port']}  " if "port" in info else ""
+        typer.echo(f"{key:11s} {port}id={info.get('id')}  type={info.get('type')}")
+        _describe(info, " " * 12)
+        for arm_key in _arm_keys(info):
+            typer.echo(f"{'':12s}{arm_key.removesuffix('_arm_config'):5s} port={info[arm_key].get('port')}")
+            _describe(info[arm_key], " " * 18)
 
 
 @app.command("set-camera")
 def set_camera(
     name: str = typer.Argument(..., help="Camera name shown in the viewer, e.g. 'front' or 'wrist'."),
-    index: int = typer.Option(0, help="OpenCV camera index from `pixi run find-cameras`."),
+    type: str = typer.Option("opencv", "--type", help="lerobot camera type: opencv, intelrealsense, zmq, ..."),
+    index: str = typer.Option("0", help="OpenCV camera index (or device path) from `pixi run find-cameras`."),
+    serial: str = typer.Option(None, "--serial", help="RealSense serial number or name from `pixi run find-cameras realsense`."),
     width: int = typer.Option(640, help="Requested frame width."),
     height: int = typer.Option(480, help="Requested frame height."),
     fps: int = typer.Option(30, help="Requested frames per second."),
     fourcc: str = typer.Option(
         None, help="Pixel format, e.g. 'MJPG'. Fixes 'failed to set fps' at higher resolutions on some USB webcams."
     ),
+    depth: bool = typer.Option(False, "--depth", help="RealSense: also stream depth (use_depth)."),
+    opt: list[str] = typer.Option(None, "--opt", help="Any other field of the camera config as KEY=VALUE, e.g. rotation=90 or exposure=120. Repeatable."),
+    side: Side = SIDE_OPTION,
+    bimanual: bool = typer.Option(False, "--bimanual", help="Attach to the bimanual follower, not to one arm (no left_/right_ prefix)."),
     remove: bool = typer.Option(False, "--remove", help="Remove this camera instead of adding it."),
 ) -> None:
-    """Attach (or remove) an OpenCV camera on the follower; `teleop` shows it automatically."""
+    """Attach (or remove) a camera on the follower; `teleop` shows it automatically.
+
+    With --side the camera belongs to that arm of the bimanual follower and lerobot names it
+    `left_<name>` / `right_<name>`; with --bimanual it is shared and keeps its name.
+    """
     cfg = _load()
-    foll = _require(cfg, "follower")  # cameras live on the follower robot
-    cams = foll.get("cameras", {})
+    holder, label = _holder(cfg, "follower", side, bimanual)  # cameras live on the follower robot
+    cams = holder.get("cameras", {})
     if remove:
         cams.pop(name, None)
     else:
-        cams[name] = {"type": "opencv", "index_or_path": index, "width": width, "height": height, "fps": fps}
+        cam: dict[str, object] = {"type": type}
+        if type == "opencv":
+            cam["index_or_path"] = int(index) if index.isdigit() else index
+        elif type == "intelrealsense":
+            if not serial:
+                raise typer.BadParameter("--type intelrealsense needs --serial (see: pixi run find-cameras realsense)")
+            cam["serial_number_or_name"] = serial
+        cam |= {"width": width, "height": height, "fps": fps}
         if fourcc:
-            cams[name]["fourcc"] = fourcc
-    foll["cameras"] = cams
+            cam["fourcc"] = fourcc
+        if depth:
+            if type != "intelrealsense":
+                raise typer.BadParameter("--depth is a RealSense option (--type intelrealsense).")
+            cam["use_depth"] = True
+        cam |= _parse_pairs(opt)
+        cams[name] = cam
+    holder["cameras"] = cams
     _save(cfg)
-    typer.secho(f"follower cameras: {foll['cameras'] or '(none)'}", fg="green")
+    typer.secho(f"{label} cameras: {holder['cameras'] or '(none)'}", fg="green")
+
+
+@app.command("set-option")
+def set_option(
+    role: Role,
+    pairs: list[str] = typer.Argument(None, help="KEY=VALUE fields of the lerobot config, e.g. max_relative_target=5."),
+    side: Side = SIDE_OPTION,
+    bimanual: bool = BIMANUAL_OPTION,
+    unset: list[str] = typer.Option(None, "--unset", help="Remove a saved field. Repeatable."),
+) -> None:
+    """Save any field of ROLE's lerobot config; it is then passed on every command.
+
+    The names are lerobot's own (`lerobot-teleoperate --help` lists them), e.g.
+    `set-option follower position_p_coefficient=12` becomes `--robot.position_p_coefficient=12`.
+    """
+    cfg = _load()
+    holder, label = _holder(cfg, role.value, side, bimanual)
+    holder |= _parse_pairs(pairs)
+    for key in unset or []:
+        holder.pop(key, None)
+    _save(cfg)
+    typer.secho(f"{label}: {holder}", fg="green")
 
 
 @app.command()
-def check(role: Role) -> None:
+def check(role: Role, side: Side = SIDE_OPTION) -> None:
     """Per-motor diagnostic (raw position, homing offset, reachability) on the saved port."""
-    info = _require(_load(), role.value)
+    info = _arm(_load(), role.value, side)
     motors = {n: Motor(i, "sts3215", MotorNormMode.RANGE_M100_100) for n, i in MOTOR_IDS.items()}
     bus = FeetechMotorsBus(port=info["port"], motors=motors)
     bus.connect(handshake=False)  # don't abort if a motor is missing; report per-motor below
     try:
-        typer.echo(f"{role.value} @ {info['port']}")
+        typer.echo(f"{info['id']} @ {info['port']}")
         typer.echo(f"{'motor':14s} {'id':>2s} {'raw_pos':>8s} {'homing_off':>11s} {'true_pos':>9s} {'calib_off':>10s}")
         bad: list[str] = []
         missing: list[str] = []
@@ -367,6 +665,7 @@ def check(role: Role) -> None:
 def setup_motors(
     ctx: typer.Context,
     role: Role,
+    side: Side = SIDE_OPTION,
     motor: str = typer.Option(
         None,
         "--motor",
@@ -380,12 +679,13 @@ def setup_motors(
     With --motor: re-assigns just the given motor(s) — connect ONLY that motor to the bus
     when prompted (same per-motor primitive the full flow uses, exposed for fixing one joint).
     """
-    info = _require(_load(), role.value)
+    info = _arm(_load(), role.value, side)
     if motor is not None and not motor.strip():
         raise typer.BadParameter("--motor must specify a target.")
     scope = motor or "ALL"
-    phrase = f"WRITE {role.value} {scope}"
-    typer.secho(f"Motor ID write / ID書き込み: {role.value} | {info['port']} | {scope}", fg="yellow")
+    target = f"{side.value} {role.value}" if side else role.value
+    phrase = f"WRITE {target} {scope}"
+    typer.secho(f"Motor ID write / ID書き込み: {target} | {info['port']} | {scope}", fg="yellow")
     typer.echo("Configured arm? Press Enter to cancel. 設定済みなら Enter で中止。")
     if typer.prompt(f"Type '{phrase}' to proceed", default="", show_default=False) != phrase:
         raise typer.Abort()
@@ -477,20 +777,19 @@ wrist_roll の原点はこの姿勢だけで決まります（手順 2 では補
 
 
 @app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
-def calibrate(ctx: typer.Context, role: Role) -> None:
-    """Run lerobot-calibrate for ROLE using the saved port/id. Extra flags are forwarded."""
-    info = _require(_load(), role.value)
-    p = ROLE_META[role.value]["prefix"]
-    cmd = [
-        "lerobot-calibrate",
-        f"--{p}.type={info['type']}",
-        f"--{p}.port={info['port']}",
-        f"--{p}.id={info['id']}",
-        *ctx.args,
-    ]
+def calibrate(ctx: typer.Context, role: Role, side: Side = SIDE_OPTION, bimanual: bool = BIMANUAL_OPTION) -> None:
+    """Run lerobot-calibrate for ROLE using the saved port/id. Extra flags are forwarded.
+
+    Bimanual: `--side left` / `--side right` calibrates one arm of the pair (the pair then loads
+    that file); `--bimanual` runs lerobot's own two-arm flow, left then right.
+    """
+    cfg = _load()
+    if side and bimanual:
+        raise typer.BadParameter("pass either --side (one arm) or --bimanual (both arms), not both.")
+    info = _entry(cfg, role.value, bimanual=True) if bimanual else _arm(cfg, role.value, side)
+    cmd = ["lerobot-calibrate", *_device_flags(ROLE_META[role.value]["prefix"], info), *ctx.args]
     typer.echo(_middle_pose_guide(role.value))
-    typer.secho("$ " + " ".join(cmd), fg="blue")
-    raise typer.Exit(subprocess.run(cmd).returncode)
+    _run(cmd)
 
 
 def _rerun_pids() -> set[int]:
@@ -539,7 +838,7 @@ def _kill_new_rerun(before: set[int]) -> None:
 
 
 def _run(cmd: list[str], cleanup_rerun: bool = False) -> None:
-    typer.secho("$ " + " ".join(cmd), fg="blue")
+    typer.secho("$ " + shlex.join(cmd), fg="blue")  # quoted, so the line can be pasted into a shell
     before = _rerun_pids() if cleanup_rerun else set()
     if cmd[0] == "lerobot-train":
         from train_monitor import launch
@@ -550,13 +849,12 @@ def _run(cmd: list[str], cleanup_rerun: bool = False) -> None:
     raise typer.Exit(rc)
 
 
-def _arm_flags(prefix: str, info: dict) -> list[str]:
-    return [f"--{prefix}.type={info['type']}", f"--{prefix}.port={info['port']}", f"--{prefix}.id={info['id']}"]
-
-
 @app.command(context_settings=PASSTHROUGH)
 def teleop(
     ctx: typer.Context,
+    bimanual: bool = BIMANUAL_OPTION,
+    ee: bool = EE_OPTION,
+    urdf: str = URDF_OPTION,
     max_rel: float = typer.Option(None, "--max-rel", help="Safety cap: max degrees a follower joint may move per control step (e.g. 5). Makes the initial sync ramp up gently instead of snapping."),
     display: bool = typer.Option(True, "--display/--no-display", help="Show camera & joint data in the Rerun viewer."),
     keep_viewer: bool = typer.Option(False, "--keep-viewer", help="Leave the Rerun viewer open after exit (default: close the viewer this run spawned)."),
@@ -564,12 +862,17 @@ def teleop(
 ) -> None:
     """Run lerobot-teleoperate using both saved arms (+ registered cameras). Extra flags are forwarded."""
     cfg = _load()
-    lead = _require(cfg, "leader")
-    foll = _require(cfg, "follower")
-    cmd = ["lerobot-teleoperate", *_arm_flags("robot", foll), *_arm_flags("teleop", lead)]
+    lead = _entry(cfg, "leader", bimanual)
+    foll = _entry(cfg, "follower", bimanual)
     extra = list(ctx.args)
+    cmd = [
+        *_launch("lerobot-teleoperate", ee, urdf, bimanual),
+        *_device_flags("robot", foll),
+        *_device_flags("teleop", lead),
+        *_ee_flags(ee, extra, robot=foll, teleop=lead),
+    ]
     _add_cameras_display(cmd, foll, extra, cameras, display)
-    _add_max_rel(cmd, extra, max_rel)
+    _add_max_rel(cmd, foll, extra, max_rel)
     _run(cmd + extra, cleanup_rerun=display and not keep_viewer)
 
 
@@ -585,6 +888,9 @@ def record(
     push: bool = typer.Option(False, "--push/--no-push", help="Upload the dataset to the Hugging Face Hub (needs `hf auth login`)."),
     overwrite: bool = typer.Option(False, "--overwrite", help="Delete an existing local dataset with this id before recording (lerobot won't overwrite on its own)."),
     resume: bool = typer.Option(False, "--resume", help="Append to an existing dataset; --episodes then means N *additional* episodes (e.g. after `drop`)."),
+    bimanual: bool = BIMANUAL_OPTION,
+    ee: bool = EE_OPTION,
+    urdf: str = URDF_OPTION,
     max_rel: float = typer.Option(None, "--max-rel", help="Safety cap: max degrees a follower joint may move per control step (e.g. 5)."),
     display: bool = typer.Option(True, "--display/--no-display"),
     keep_viewer: bool = typer.Option(False, "--keep-viewer", help="Leave the Rerun viewer open after exit (default: close it)."),
@@ -594,18 +900,24 @@ def record(
 
     Recording starts automatically; control it from the (focused) terminal with the arrow keys:
     Right=stop the current episode and continue, Left=re-record it, Esc=stop the whole session.
+
+    With --ee the dataset stores end-effector poses (action and observation.state are ee.x .. ee.wz,
+    ee.gripper_pos); replay / eval such a dataset with --ee as well.
     """
     if overwrite and resume:
         raise typer.BadParameter("--overwrite and --resume are mutually exclusive.")
     cfg = _load()
-    lead = _require(cfg, "leader")
-    foll = _require(cfg, "follower")
+    lead = _entry(cfg, "leader", bimanual)
+    foll = _entry(cfg, "follower", bimanual)
+    extra = list(ctx.args)
+    head = _launch("lerobot-record", ee, urdf, bimanual)
     repo = _resolve_repo(repo_id, for_creation=not resume)
     _maybe_overwrite(repo, overwrite)
     cmd = [
-        "lerobot-record",
-        *_arm_flags("robot", foll),
-        *_arm_flags("teleop", lead),
+        *head,
+        *_device_flags("robot", foll),
+        *_device_flags("teleop", lead),
+        *_ee_flags(ee, extra, robot=foll, teleop=lead),
         f"--dataset.repo_id={repo}",
         f"--dataset.num_episodes={episodes}",
         f"--dataset.single_task={task}",
@@ -621,9 +933,8 @@ def record(
         cmd.append(f"--dataset.episode_time_s={episode_time}")
     if reset_time is not None:
         cmd.append(f"--dataset.reset_time_s={reset_time}")
-    extra = list(ctx.args)
     _add_cameras_display(cmd, foll, extra, cameras, display)
-    _add_max_rel(cmd, extra, max_rel)
+    _add_max_rel(cmd, foll, extra, max_rel)
     _run(cmd + extra, cleanup_rerun=display and not keep_viewer)
 
 
@@ -631,7 +942,9 @@ def record(
 def train(
     ctx: typer.Context,
     repo_id: str = typer.Option(None, "--repo-id", help="Dataset id ('name' → prefixed with your HF user). Required unless --resume."),
-    policy: str = typer.Option("act", "--policy", help="Policy type: act, diffusion, smolvla, pi0, ..."),
+    policy: str = typer.Option("act", "--policy", help="Policy type: act, diffusion, smolvla, pi0, pi05, groot, ... (any lerobot --policy.type)."),
+    pretrained: str = typer.Option(None, "--pretrained", help="Fine-tune from this checkpoint / Hub model (--policy.path). smolvla, pi0 and pi05 default to their official base model."),
+    scratch: bool = typer.Option(False, "--scratch", help="Train from random weights even when the policy has an official base model."),
     device: str = typer.Option(None, "--device", help="cuda / mps / cpu (auto-detected if omitted)."),
     job_name: str = typer.Option(None, "--job-name", help="Defaults to <policy>_<dataset>."),
     output_dir: str = typer.Option(None, "--output-dir", help="Defaults to outputs/train/<job-name>."),
@@ -642,18 +955,39 @@ def train(
     push_repo_id: str = typer.Option(None, "--push-repo-id", help="Hub repo to push the trained policy (omit to keep it local)."),
     resume: str = typer.Option(None, "--resume", help="Resume from a checkpoint dir or its train_config.json."),
 ) -> None:
-    """Train a policy (lerobot-train). Extra flags are forwarded."""
+    """Train a policy (lerobot-train). Extra flags are forwarded.
+
+    smolvla / pi0 / pi05 are fine-tuned from their official base model unless --scratch or
+    --pretrained says otherwise; they and groot need the VLA environment (`pixi run -e vla train ...`).
+    """
     if resume:
         cfg_path = resume if resume.endswith(".json") else str(Path(resume) / "pretrained_model" / "train_config.json")
         _run(["lerobot-train", f"--config_path={cfg_path}", "--resume=true", *ctx.args])
     if not repo_id:
         raise typer.BadParameter("--repo-id is required (unless you pass --resume).")
+    if pretrained and scratch:
+        raise typer.BadParameter("--pretrained and --scratch are mutually exclusive.")
+    missing = _missing_modules(policy)
+    if missing:
+        raise typer.BadParameter(
+            f"policy '{policy}' needs {', '.join(missing)}, which this environment does not have. "
+            f"Run it in the VLA environment: pixi run -e vla train --policy {policy} ..."
+        )
+    style, base = POLICY_BASES.get(policy, ("path", None))
+    if pretrained:
+        style, base = "path", pretrained
+    if scratch or base is None:
+        policy_flags = [f"--policy.type={policy}"]
+    elif style == "path":  # the type comes from the pretrained config
+        policy_flags = [f"--policy.path={base}"]
+    else:
+        policy_flags = [f"--policy.type={policy}", f"--policy.pretrained_path={base}"]
     repo = _resolve_repo(repo_id)
     job = job_name or f"{policy}_{repo.split('/')[-1]}"
     cmd = [
         "lerobot-train",
         f"--dataset.repo_id={repo}",
-        f"--policy.type={policy}",
+        *policy_flags,
         f"--output_dir={output_dir or f'outputs/train/{job}'}",
         f"--job_name={job}",
         f"--policy.device={device or _auto_device()}",
@@ -680,37 +1014,72 @@ def train(
 @app.command("eval", context_settings=PASSTHROUGH)
 def evaluate(
     ctx: typer.Context,
-    policy: str = typer.Option(..., "--policy", help="Trained policy: a local checkpoint dir or a Hub repo id."),
+    policy: str = typer.Option(None, "--policy", help="Trained policy: a local checkpoint dir or a Hub repo id. Omit with --server."),
     task: str = typer.Option(..., "--task", help="Natural-language task description."),
     repo_id: str = typer.Option(..., "--repo-id", help="Rollout dataset id; the name must start with 'rollout_' (e.g. 'rollout_test'). 'name' → prefixed with HF user."),
     episodes: int = typer.Option(10, "--episodes"),
     fps: int = typer.Option(30, "--fps"),
     push: bool = typer.Option(False, "--push/--no-push"),
     overwrite: bool = typer.Option(False, "--overwrite", help="Delete an existing local eval dataset with this id first."),
+    server: str = typer.Option(None, "--server", help="Run the policy on a `policy-server` instead of this machine: HOST or HOST:PORT (or a full zenoh endpoint such as tcp/host:7447)."),
+    deployment: str = typer.Option("so101", "--deployment", help="Deployment name given to `policy-server` (with --server)."),
+    semantics: str = typer.Option(None, "--semantics", help="Convention name shared with the server; only needed if `policy-server` was started with a custom one."),
+    bimanual: bool = BIMANUAL_OPTION,
+    ee: bool = EE_OPTION,
+    urdf: str = URDF_OPTION,
     max_rel: float = typer.Option(None, "--max-rel", help="Safety cap: max degrees the follower may move per step (e.g. 5). Recommended for autonomous eval to limit sudden motion."),
     device: str = typer.Option(None, "--device", help="Inference device: cuda / mps / cpu (auto-detected if omitted)."),
     display: bool = typer.Option(True, "--display/--no-display"),
     keep_viewer: bool = typer.Option(False, "--keep-viewer", help="Leave the Rerun viewer open after exit (default: close it)."),
     cameras: bool = typer.Option(True, "--cameras/--no-cameras"),
 ) -> None:
-    """Run a trained policy on the follower and record eval episodes (lerobot-rollout, episodic strategy)."""
+    """Run a trained policy on the follower and record eval episodes (lerobot-rollout, episodic strategy).
+
+    The policy runs here (--policy), or on another machine started with `pixi run policy-server`
+    (--server HOST): this machine then only reads cameras and drives the arm.
+    """
     if not repo_id.split("/", 1)[-1].startswith("rollout_"):
         raise typer.BadParameter(
             "lerobot-rollout only accepts dataset names starting with 'rollout_' "
             f"(e.g. --repo-id rollout_{repo_id.split('/', 1)[-1]})."
         )
+    if bool(policy) == bool(server):
+        raise typer.BadParameter("pass exactly one of --policy (run it here) or --server (run it on a policy-server).")
     cfg = _load()
-    foll = _require(cfg, "follower")  # the policy drives the follower; no leader needed
+    foll = _entry(cfg, "follower", bimanual)  # the policy drives the follower; no leader needed
+    extra = list(ctx.args)
+    if server:
+        if ee:
+            raise typer.BadParameter(
+                "--ee cannot be combined with --server: lerobot's remote rollout requires the served "
+                "action names to be the robot's joints. Run an EE policy locally with --policy."
+            )
+        # The server owns the policy and its device; lerobot rejects --policy / --device here.
+        host = server if ":" in server else f"{server}:{POLICY_SERVER_PORT}"
+        head = ["lerobot-rollout"]
+        policy_flags = [
+            "--inference.type=remote",
+            f"--inference.endpoint={server if '/' in server else f'tcp/{host}'}",
+            f"--inference.deployment={deployment}",
+            f"--inference.semantics={semantics or SEMANTICS_JOINTS}",
+        ]
+    else:
+        # = lerobot-rollout, but loads weights on CPU first so large policies (MolmoAct2) fit a 16 GB GPU.
+        head = (
+            _launch("lerobot-rollout", ee, urdf, bimanual, cpu_load=True)
+            if ee
+            else [sys.executable, str(Path(__file__).with_name("rollout_cpu_load.py"))]
+        )
+        policy_flags = [f"--policy.path={_resolve_policy(policy)}"]
     repo = _resolve_repo(repo_id, for_creation=True)
     _maybe_overwrite(repo, overwrite)
     # lerobot >=0.6: lerobot-record is collection-only; policies are deployed with lerobot-rollout.
     cmd = [
-        # = lerobot-rollout, but loads weights on CPU first so large policies (MolmoAct2) fit a 16 GB GPU.
-        sys.executable,
-        str(Path(__file__).with_name("rollout_cpu_load.py")),
+        *head,
         "--strategy.type=episodic",
-        *_arm_flags("robot", foll),
-        f"--policy.path={_resolve_policy(policy)}",
+        *_device_flags("robot", foll),
+        *_ee_flags(ee, extra, robot=foll),
+        *policy_flags,
         f"--dataset.repo_id={repo}",
         f"--dataset.num_episodes={episodes}",
         f"--dataset.single_task={task}",
@@ -719,15 +1088,132 @@ def evaluate(
         f"--dataset.push_to_hub={'true' if push else 'false'}",
         "--dataset.no_stamp=true",  # keep the name as typed (see `record`), so --overwrite works
     ]
-    extra = list(ctx.args)
     # Without this, lerobot-rollout runs on the device saved in the checkpoint config;
     # Hub checkpoints such as MolmoAct2 save "cpu", which is always "available".
-    if not any(a.startswith(("--device", "--policy.device")) for a in extra):
+    if not server and not any(a.startswith(("--device", "--policy.device")) for a in extra):
         dev = device or _auto_device()
         cmd += [f"--device={dev}", f"--policy.device={dev}"]
     _add_cameras_display(cmd, foll, extra, cameras, display)
-    _add_max_rel(cmd, extra, max_rel)
+    _add_max_rel(cmd, foll, extra, max_rel)
     _run(cmd + extra, cleanup_rerun=display and not keep_viewer)
+
+
+def _component_names(dim: int, what: str) -> list[str]:
+    """Names of an SO state/action vector, for checkpoints that did not save them."""
+    by_dim = {
+        len(SO_JOINTS): SO_JOINTS,
+        2 * len(SO_JOINTS): [f"{side.value}_{j}" for side in Side for j in SO_JOINTS],
+    }
+    if dim not in by_dim:
+        raise typer.BadParameter(
+            f"can't name the {dim} components of the {what}: not an SO arm layout "
+            f"({', '.join(map(str, by_dim))}). Pass them with --{what}-names a,b,c"
+        )
+    return by_dim[dim]
+
+
+def _served_features(policy_path: str, semantics: str, action_names: str | None, state_names: str | None) -> tuple[list[dict], dict]:
+    """The observation / action schema `lerobot-policy-server` must be told, read from the checkpoint.
+
+    The robot side sends camera frames as HWC uint8 and the state / action as named float32
+    vectors; the server refuses a session whose schema differs from the one declared here.
+    """
+    import lerobot.policies  # noqa: F401  (registers the policy types `from_pretrained` looks up)
+    from lerobot.configs import PreTrainedConfig
+    from lerobot.configs.types import FeatureType
+    from lerobot.utils.constants import ACTION, OBS_STATE
+
+    cfg = PreTrainedConfig.from_pretrained(policy_path)
+    dim = cfg.output_features[ACTION].shape[0]
+    actions = (
+        action_names.split(",") if action_names
+        else list(getattr(cfg, "action_feature_names", None) or _component_names(dim, "action"))
+    )  # fmt: skip
+    features = []
+    for name, ft in cfg.input_features.items():
+        spec: dict = {"name": name, "semantics": semantics}
+        if ft.type is FeatureType.VISUAL:
+            channels, height, width = ft.shape
+            spec |= {"shape": [height, width, channels], "dtype": "uint8", "kind": "rgb", "names": []}
+        elif name == OBS_STATE:
+            n = ft.shape[0]
+            # An SO arm reports the same joints it is commanded, in the same order.
+            states = state_names.split(",") if state_names else (actions if n == dim else _component_names(n, "state"))
+            spec |= {"shape": [n], "dtype": "float32", "kind": "tensor", "names": states}
+        else:
+            spec |= {"shape": list(ft.shape), "dtype": "float32", "kind": "tensor", "names": []}
+        features.append(spec)
+    action = {"name": ACTION, "shape": [dim], "dtype": "float32", "kind": "tensor", "names": actions, "semantics": semantics}
+    return features, action
+
+
+@app.command("policy-server", context_settings=PASSTHROUGH)
+def policy_server(
+    ctx: typer.Context,
+    policy: str = typer.Option(..., "--policy", help="Trained policy to serve: a local checkpoint dir or a Hub repo id."),
+    deployment: str = typer.Option("so101", "--deployment", help="Name the robot side asks for (`eval --server HOST --deployment NAME`)."),
+    port: int = typer.Option(POLICY_SERVER_PORT, "--port", help="TCP port to listen on (all interfaces)."),
+    device: str = typer.Option(None, "--device", help="cuda / mps / cpu (auto-detected if omitted)."),
+    fps: float = typer.Option(30.0, "--fps", help="Rate of the actions the policy was trained on (the dataset fps)."),
+    semantics: str = typer.Option(None, "--semantics", help="Convention name the robot side must repeat (defaults to the wrapper's)."),
+    robot_type: str = typer.Option(None, "--robot-type", help="Robot type passed to the policy (default: so_follower, or bi_so_follower for 12 joints)."),
+    action_names: str = typer.Option(None, "--action-names", help="Comma-separated action component names, if the checkpoint has none and is not an SO layout."),
+    state_names: str = typer.Option(None, "--state-names", help="Comma-separated state component names, if they differ from the action's."),
+) -> None:
+    """Serve a trained policy to a robot on another machine (lerobot-policy-server). Extra flags forwarded.
+
+    Run this on the GPU machine and `pixi run eval --server <this host> ...` on the machine wired
+    to the arm. lerobot wants the full observation/action schema spelled out; it is read from the
+    checkpoint here and written to outputs/policy_server/<deployment>.json.
+    """
+    path = _resolve_policy(policy)
+    semantics = semantics or SEMANTICS_JOINTS
+    features, action = _served_features(path, semantics, action_names, state_names)
+    config = {
+        "deployment": deployment,
+        "model": {"repo_or_path": path, "device": device or _auto_device()},
+        "execution": {"action_fps": fps},
+        "zenoh": {"mode": "peer", "listen_endpoints": [f"tcp/0.0.0.0:{port}"]},
+        "semantics": semantics,
+        "robot_type": robot_type or ("bi_so_follower" if action["shape"] == [2 * len(SO_JOINTS)] else "so_follower"),
+        "features": features,
+        "action_feature": action,
+    }
+    config_path = Path("outputs") / "policy_server" / f"{deployment}.json"
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(json.dumps(config, indent=2) + "\n")
+    typer.secho(f"Serving '{deployment}' on tcp port {port}; on the robot machine run:", fg="green")
+    typer.secho(f"  pixi run eval --server <this-host>:{port} --deployment {deployment} --task ... --repo-id rollout_...", fg="green")
+    _run(["lerobot-policy-server", f"--config_path={config_path}", *ctx.args])
+
+
+@app.command("ee-setup")
+def ee_setup() -> None:
+    """Download the SO-101 URDF and meshes that --ee needs, from lerobot's official bucket (once)."""
+    from huggingface_hub import download_bucket_files
+
+    urdf = URDF_DIR / URDF_NAME
+    remote = URDF_DIR.name
+    if not urdf.is_file():
+        URDF_DIR.mkdir(parents=True, exist_ok=True)
+        typer.secho(f"Downloading {ROBOT_URDFS_BUCKET_ID}/{remote}/{URDF_NAME} ...", fg="blue")
+        download_bucket_files(ROBOT_URDFS_BUCKET_ID, [(f"{remote}/{URDF_NAME}", urdf)], raise_on_missing_files=True, token=False)
+    # The kinematics library loads every mesh the URDF references, so they must sit next to it.
+    meshes = sorted(set(re.findall(r'filename="([^"]+)"', urdf.read_text())))
+    todo = [(f"{remote}/{m}", URDF_DIR / m) for m in meshes if not (URDF_DIR / m).is_file()]
+    for _, local in todo:
+        local.parent.mkdir(parents=True, exist_ok=True)
+    if todo:
+        typer.secho(f"Downloading {len(todo)} mesh file(s) ...", fg="blue")
+        download_bucket_files(ROBOT_URDFS_BUCKET_ID, todo, raise_on_missing_files=True, token=False)
+
+    import numpy as np
+    from lerobot.model import RobotKinematics
+
+    kinematics = RobotKinematics(str(urdf), "gripper_frame_link", list(MOTOR_IDS))
+    x, y, z = kinematics.forward_kinematics(np.zeros(len(MOTOR_IDS)))[:3, 3]
+    typer.secho(f"URDF ready at {urdf}", fg="green")
+    typer.echo(f"Gripper frame with all joints at 0°: x={x:.3f} y={y:.3f} z={z:.3f} m (robot base frame)")
 
 
 @app.command(context_settings=PASSTHROUGH)
@@ -735,17 +1221,22 @@ def replay(
     ctx: typer.Context,
     repo_id: str = typer.Option(..., "--repo-id", help="Dataset id ('name' → prefixed with your HF user)."),
     episode: int = typer.Option(0, "--episode", help="Episode index to replay on the follower."),
+    bimanual: bool = BIMANUAL_OPTION,
+    ee: bool = EE_OPTION,
+    urdf: str = URDF_OPTION,
 ) -> None:
     """Replay one recorded episode on the follower (lerobot-replay). Extra flags are forwarded."""
     cfg = _load()
-    foll = _require(cfg, "follower")  # replay drives the follower; no leader/cameras needed
+    foll = _entry(cfg, "follower", bimanual)  # replay drives the follower; no leader/cameras needed
+    extra = list(ctx.args)
     cmd = [
-        "lerobot-replay",
-        *_arm_flags("robot", foll),
+        *_launch("lerobot-replay", ee, urdf, bimanual),
+        *_device_flags("robot", foll),
+        *_ee_flags(ee, extra, robot=foll),
         f"--dataset.repo_id={_resolve_repo(repo_id)}",
         f"--dataset.episode={episode}",
     ]
-    _run(cmd + list(ctx.args))
+    _run(cmd + extra)
 
 
 @app.command(context_settings=PASSTHROUGH)
