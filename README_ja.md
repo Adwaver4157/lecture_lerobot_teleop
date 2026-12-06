@@ -17,7 +17,7 @@ SO-100 / SO-101 のテレオペアームで使う Feetech サーボ SDK を含�
 
 実習では、組み立てが完了し、各モーターに ID 1〜6 を割り当てた leader と follower を使います。準備が必要な場合は、実習前に次の手順を参照してください。
 
-- モーターの ID が未設定の場合は、手順 1〜2 で環境を構築してから、[モーター ID の設定手順](docs/motor_setup_ja.md)に従って設定してください。
+- モーターの ID が未設定の場合は、[モーター ID の設定手順](docs/motor_setup_ja.md)に従って設定してください。
 - アームが未組み立ての場合は、機種に対応する LeRobot 公式の組み立て手順に従ってください。[SO-101](https://huggingface.co/docs/lerobot/en/so101) / [SO-100](https://huggingface.co/docs/lerobot/so100)
 
 ## 実習の流れ
@@ -48,6 +48,8 @@ SO-100 / SO-101 のテレオペアームで使う Feetech サーボ SDK を含�
 | `python` | `3.12.*` | conda-forge | lerobot 0.5.x が要求 |
 | `ffmpeg` | `>=7.0,<8` | conda-forge | 動画エンコード・デコード。lerobot のデコーダ(`torchcodec`)は ffmpeg ≤ 7 対応 |
 | `lerobot[feetech,core-scripts,training]` | `==0.7.0` | PyPI | LeRobot 本体 + Feetech 用ドライバ `rustypot`、収録/テレオペ/可視化スクリプト、学習 |
+| `lerobot[intelrealsense,kinematics,remote,diffusion]` | 同上 | PyPI | RealSense カメラ、手先座標（順・逆運動学）、policy server、Diffusion Policy（[docs/advanced_ja.md](./docs/advanced_ja.md)） |
+| `lerobot[smolvla,pi,groot,peft]` | 同上 | PyPI | VLA ポリシー。別環境 `pixi run -e vla ...` にだけ入る |
 
 各ピン留めの理由は下の[なぜこのバージョン？](#なぜこのバージョン)を参照してください。
 
@@ -153,8 +155,14 @@ pixi run find-cameras opencv --record-time-s 2 --output-dir outputs/cam_check
 以降のコマンドに port も id も書かずに済みます。保存先は `.so101_arms.json`（git 管理外・端末ローカル）。
 設定済みアームの流れは **ポート登録 → 両アームの応答確認 → キャリブレーション → テレオペ** です。
 
-> デフォルトの type は `so101_leader` / `so101_follower`。SO-100 や Koch の場合は登録時に
+> デフォルトの type は `so101_leader` / `so101_follower`。SO-100 の場合は登録時に
 > `--type` を渡します。例: `pixi run set-port leader --type so100_leader`。
+> （Koch など Dynamixel サーボのアームは、この環境にドライバを入れていないため動きません。）
+
+> **双腕（リーダー 2 本 + フォロワー 2 本）で動かす場合**は [docs/bimanual_ja.md](./docs/bimanual_ja.md) を参照してください。
+> 同じコマンドに `--side left|right` と `--bimanual` を付けるだけで、単腕の登録はそのまま残ります。
+> RealSense カメラ・Diffusion / VLA ポリシー・手先座標での記録・GPU マシンでの推論（policy server）は
+> [docs/advanced_ja.md](./docs/advanced_ja.md) にまとめています。
 
 ### 5.1 各アームのポートを登録（一度だけ）
 
@@ -168,9 +176,9 @@ pixi run arms                 # 保存内容を確認
 キャリブレーション `id`（既定 `my_awesome_leader_arm` / `my_awesome_follower_arm`）も保存します。
 自分で決めたい場合は `--id NAME` を渡してください。
 
-### 5.2 両アームの応答を確認する（IDの書き込みなし）
+### 5.2 両アームの応答を確認する
 
-**組み立て・ID設定済みのアームは、IDを振り直さないでください。** PCを変えた場合も同じです。
+両アームを接続し、それぞれのモーターの応答と関節位置を確認します。
 
 ```bash
 pixi run check follower
@@ -178,10 +186,8 @@ pixi run check leader
 ```
 
 - 両方ともID 1〜6が応答し、関節位置が範囲内 → 5.3へ進みます。
-- 一部でも `NO RESPONSE` → ここで止め、電源・ケーブル・ポートを確認して再チェックします。無応答だけではID未設定と判断できません。
-- 範囲外、または設定状況が不明 → IDを変更せず講師に確認します。
-
-未設定・交換モータのID書き込みは[講師向けの別手順](docs/motor_setup_ja.md)に分けています。
+- 一部でも `NO RESPONSE` → ここで止め、電源・ケーブル・ポートを確認して再チェックします。
+- 範囲外、または設定状況が不明 → 講師に確認します。
 
 ### 5.3 確認・キャリブレーション・テレオペ
 
@@ -198,6 +204,23 @@ pixi run teleop            # リーダーでフォロワーを操作 — port/id
 `calibrate` は 2 段階です。(1) 全関節を**可動域の真ん中**に置いて Enter、(2) 全関節を端から端まで動かして Enter。
 「真ん中」の姿勢の見本は、公式の校正動画で確認できます: [SO-101 ドキュメントの Calibration video](https://huggingface.co/docs/lerobot/main/en/so101#calibration-video)
 （[動画ファイルを直接開く](https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/lerobot/calibrate_so101_2.mp4)）。実行時にもターミナルに姿勢の図と同じ URL が表示されます。
+
+手順 (1) の姿勢を関節ごとに書くと次のとおりです（公式動画の [9 秒付近](https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/lerobot/calibrate_so101_2.mp4#t=9) がこの姿勢）。
+
+| # | 関節 | 手順 (1) の姿勢 |
+|---|---|---|
+| 1 | `shoulder_pan` | アームを正面（左右の中央）に向ける |
+| 2 | `shoulder_lift` | 上腕を垂直に立てる |
+| 3 | `elbow_flex` | 前腕を水平にして前へ向ける |
+| 4 | `wrist_flex` | グリッパーを前腕と一直線にする |
+| 5 | `wrist_roll` | フォロワー: **動く爪が真上、固定の爪が真下**。リーダー: **トリガー（動く側）が真上、ハンドルが真下** |
+| 6 | `gripper` | 半開き |
+
+**`wrist_roll` は特に注意してください。** ターミナルの図は真横から見た図なので、手首のひねりは読み取れません。
+グリッパーを先端側から見て、動く爪と固定の爪が**上下に**並んでいれば正しい向きです。左右に並んでいたら 90° ずれ、
+固定の爪が上なら 180° ずれています。`wrist_roll` は一回転できるモータとして扱われるため、手順 (2) では可動域を記録せず、
+原点は手順 (1) の姿勢だけで決まります。ここでずれると、そのずれがそのまま角度に乗ります。
+`pixi run calibrate <role>` は実行時にこの一覧と、先端側から見た向きの図を表示します。
 
 ### 5.4 テレオペ中にカメラを見る
 
@@ -239,7 +262,7 @@ pixi run set-camera front --remove   # カメラを外す
 #### テレオペエラー: `Failed to write 'Lock' on id_=N … There is no status packet!`
 
 そのバス上のモータが応答していません。`pixi run check <role>` でどれか（`NO RESPONSE`）が分かります。
-電源・配線・ポートを確認し、再度 `check` します。無応答だけを理由にIDを変更しないでください。
+電源・配線・ポートを確認し、再度 `check` します。
 
 #### キャリブレーションエラー: `Magnitude <N> exceeds 2047`
 
@@ -253,7 +276,7 @@ pixi run set-camera front --remove   # カメラを外す
 
 1. **原因の関節を特定して中央へ寄せる。** `pixi run check <role>` で `OUT OF RANGE` の関節が分かります。
    その関節を可動域の中央（`true_pos` が 0/4095 ではなく 2047 付近）へ動かし、再キャリブレーションします。
-2. 接続と関節位置を再確認し、解決しなければ講師に相談します。IDは変更しません。
+2. 接続と関節位置を再確認し、解決しなければ講師に相談します。
 3. **ホーンを付け直す。** ある関節がどうしても中央に届かない場合、サーボホーン／ギアが中心からずれて
    組まれています。SO-101 の組立ガイドに従い、関節を中央にした状態で付け直してください。
 
@@ -314,9 +337,10 @@ pixi run train --repo-id record-test          # ACT、device は自動判定（m
 
 - 既定: `--policy act`、`--job-name <policy>_<dataset>`、`--output-dir outputs/train/<job>`、
   Hub push なし、W&B なし。
-- 学習量: `--steps N` で総学習ステップ数を指定します（例:
-  `pixi run train --repo-id record-test --steps 20000`）。関連: `--batch-size`、
-  `--save-freq`（N ステップごとにチェックポイント保存）。その他の lerobot フラグも素通しできます
+- 学習量: 既定は **1000 ステップ**で、チェックポイントは **500 と 1000** の 2 回保存します（実習時間に収まる長さ。
+  LeRobot 本来の既定は 100,000 ステップ）。本番の学習は `--steps N` で伸ばします（例:
+  `pixi run train --repo-id record-test --steps 20000`）。保存は指定が無ければ常に「中間と最後」の 2 回で、
+  `--save-freq N` で N ステップごとに変えられます。関連: `--batch-size`。その他の lerobot フラグも素通しできます
   （例: `--log_freq=100 --env_eval_freq=0`）。
 - オプション: `--policy diffusion|smolvla|…`、`--device cuda|mps|cpu`、`--trackio`、
   `--push-repo-id my_policy`。再開は
@@ -341,6 +365,9 @@ pixi run eval \
 - 推論デバイスは自動で選びます（`cuda` > `mps` > `cpu`）。明示するなら `--device cuda`。
 - 学習済み VLA の **MolmoAct2** をそのまま SO-101 で動かす手順は
   [docs/molmoact2_so101_ja.md](./docs/molmoact2_so101_ja.md) を参照（別環境 `pixi run -e molmoact2 ...`、NVIDIA GPU 必須）。
+- ACT 以外のポリシー（`--policy diffusion` / `smolvla` / `pi0` / `pi05` / `groot`）の学習と、
+  ロボット側の PC に GPU が無いときに GPU マシンで推論する方法（`pixi run policy-server` と `eval --server`）は
+  [docs/advanced_ja.md](./docs/advanced_ja.md) を参照。
 
 3 つとも追加の lerobot フラグをそのまま渡せます（例: `--dataset.episode_time_s=30`）。
 `--no-cameras` / `--no-display` はテレオペと同じ挙動です。
@@ -478,25 +505,40 @@ act_record-test` で push して、ラップトップで `pixi run eval --policy
 
 ## 安全: 動きを緩やかにする・止める
 
-**フォロワーを遅くする（急な同期を防ぐ）。** 既定ではフォロワーはリーダーの姿勢へ**全速**で動くため、
-2 本の初期姿勢が離れていると勢いよくスナップします。`--max-rel`（**1 制御ステップで 1 関節が動ける
-最大の度数**）で 1 ステップの移動量を制限すると、ゆっくりランプして急な大きい動きをしなくなります:
+**フォロワーのガード（既定で有効）。** `teleop` / `record` / `replay` / `eval` は、LeRobot の公式コマンドを
+`scripts/arm_guard.py` 経由で起動し、フォロワーに次の 3 つを足します。
+（2026-12-06 時点: 偽のモーターバスを使ったテストで指令の中身を確認。**実機では未確認**です。初回は電源スイッチに手を置いてください。）
+
+| 動作 | 既定 | 変え方 |
+|---|---|---|
+| **ゆっくり追従して開始**: 最初の目標（リーダーの姿勢、再生の 1 フレーム目、ポリシーの最初の出力）へ速度を制限して近づき、追いついたら制限を外す | 40 単位/秒（90° で約 2 秒） | `--sync-speed 20`、無効は `--sync-speed 0` |
+| **終了時に開始姿勢へ戻る**: コマンド開始時にアームが置かれていた姿勢まで戻ってからトルクを切る（Ctrl+C / Esc / 正常終了とも） | 有効 | `--no-return-home` |
+| **過負荷で停止**: モーターの負荷が上限を 1 秒超え続けたら、その場で押すのをやめて終了する | 最大トルクの 90% | `--max-load 70`、無効は `--max-load 0` |
+
+- 単位は関節角の単位です（既定は可動域に対する %、`--ee` や `use_degrees=true` では度）。
+- 終了時に `[arm guard] peak load: shoulder_lift 43%, ...` と、その実行中の関節ごとの最大負荷が表示されます。
+  `--max-load` を決める目安にしてください。
+- 戻っている途中にもう一度 **Ctrl+C** を押すと、その場でトルクを切ります。
+- 過負荷で止まったときは開始姿勢へ**戻りません**（何かに当たっている可能性があるため）。直後にトルクが切れるので、アームを支えてください。
+- 開始姿勢へは関節ごとにまっすぐ戻ります。途中に物があると当たるので、机の上は空けておいてください。
+- ガードを外して LeRobot そのままの挙動にするには `--no-guard` です。双腕では左右のアームそれぞれに効きます。
+
+**1 ステップの移動量を制限する（`--max-rel`）。** 動作中ずっと効く制限です。`--max-rel`（**1 制御ステップで 1 関節が動ける
+最大量**）を付けると、急な大きい動きをしなくなります。自律実行（eval）で特に有効です:
 
 ```bash
-pixi run teleop --max-rel 5        # 目安 3〜8。小さいほど穏やかだが速い操作で遅延が出る
-pixi run eval   --max-rel 5 ...    # 自律実行(eval)でも推奨
-pixi run record --max-rel 5 ...
+pixi run eval   --max-rel 5 ...    # 目安 3〜8。小さいほど穏やかだが速い動きに追従できない
+pixi run teleop --max-rel 5
+pixi run replay --max-rel 5 ...
 ```
-
-さらに、**開始前にリーダーをフォロワーの現在姿勢に近づけて**おくと初期のギャップが小さくなります。
 
 **実行を止める。**
 
-- **→** で現在のエピソードを終了、**Esc** でセッション全体を停止。停止時、lerobot は切断して
-  **トルクを無効化＝アームは脱力**します。
-- **Ctrl+C** でも同じ後始末（トルクOFF）が走るので、プログラムを落とせばアームは脱力します
-  — ただし `kill -9` は例外（トルクが残り、最後の位置を保持）。
-- ⚠️ トルクOFF は**持ち上がったアームが落下**することを意味します。手で支え、下を空けてください。
+- **→** で現在のエピソードを終了、**Esc** でセッション全体を停止（`teleop` は **Ctrl+C**）。停止時、アームは開始姿勢へ戻ってから
+  **トルクを無効化＝脱力**します。
+- **Ctrl+C** でも同じ後始末が走ります — ただし `kill -9` は例外（トルクが残り、最後の位置を保持）。
+- ⚠️ `--no-return-home` / `--no-guard` のとき、過負荷で止まったとき、戻る途中で再度 Ctrl+C を押したときは、
+  **その場でトルクが切れ、持ち上がったアームは落下**します。手で支え、下を空けてください。
 - （macOS: →/Esc キーは入力監視権限とターミナルのフォーカスが必要。記録と同じ → Step 6.1 参照）
 
 **本当の緊急停止＝モータ電源を切る。** ソフト停止は瞬時ではなく、ハング時や `kill -9` ではトルクが
@@ -628,7 +670,11 @@ pixi update lerobot    # 特定のパッケージだけ更新
 ├── pixi.toml          # 環境定義（編集するのはこちら）
 ├── pixi.lock          # 全プラットフォーム向けの解決済みバージョン（編集せずコミット）
 ├── scripts/
-│   └── so101.py       # アーム CLI: set-port/check/setup-motors/calibrate/teleop + record/replay/viz/upload/train/eval
+│   ├── so101.py       # アーム CLI: set-port/check/calibrate/teleop + record/replay/viz/upload/train/eval
+│   ├── arm_guard.py   # フォロワーのガード: ゆっくり追従・終了時に開始姿勢へ戻る・過負荷で停止
+│   └── ee_launch.py   # 手先座標モード（--ee）用: 公式コマンドに運動学ステップを差し込んで起動
+├── tests/             # ロボット不要のテスト（`pixi run test`）: 組み立てたコマンドを公式パーサで検証
+├── docs/              # 双腕（bimanual_ja.md）・追加機能（advanced_ja.md）・MolmoAct2・モーター設定
 ├── .so101_arms.json   # 役割ごとの保存ポート（git 管理外・set-port で生成）
 ├── README.md          # 英語版
 └── README_ja.md       # このファイル

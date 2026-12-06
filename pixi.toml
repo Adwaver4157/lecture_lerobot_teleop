@@ -39,6 +39,7 @@ ffmpeg = ">=7.0,<8"
 packaging = "<27"      # lerobot needs packaging<27
 setuptools = ">=71,<85"  # lerobot needs setuptools>=71,<85
 pip = "*"
+pytest = ">=8"         # `pixi run test`: offline checks of the commands scripts/so101.py builds
 
 # --- PyPI packages --------------------------------------------------------
 # LeRobot ships on PyPI. Since 0.6 the base install is minimal, so pick extras:
@@ -48,7 +49,11 @@ pip = "*"
 [pypi-dependencies]
 # Pinned to 0.7.0 (latest on 2026-11-27). The exact pin also keeps uv from probing
 # the old placeholder release (lerobot 0.1.0) on PyPI. Bump as new versions land.
-lerobot = { version = "==0.7.0", extras = ["feetech", "core-scripts", "training"] }
+#   intelrealsense -> pyrealsense2, for Intel RealSense cameras (set-camera --type intelrealsense)
+#   kinematics     -> placo, for end-effector (Cartesian) control: FK / IK (--ee)
+#   remote         -> zenoh, for lerobot-policy-server and `eval --server` (GPU box serves, laptop drives)
+#   diffusion      -> diffusers, for Diffusion Policy (train --policy diffusion)
+lerobot = { version = "==0.7.0", extras = ["feetech", "core-scripts", "training", "intelrealsense", "kinematics", "remote", "diffusion"] }
 # scripts/so101.py is a typer CLI; lerobot no longer pulls typer in transitively.
 typer = ">=0.12"
 
@@ -62,10 +67,15 @@ find-cameras = "lerobot-find-cameras"  # list connected cameras and save a sampl
 set-port = "python scripts/so101.py find-port"       # usage: pixi run set-port leader | follower
 arms = "python scripts/so101.py show"                # show registered arms
 check = "python scripts/so101.py check"              # usage: pixi run check leader | follower
-set-camera = "python scripts/so101.py set-camera"    # usage: pixi run set-camera front --index 0
-setup-motors = "python scripts/so101.py setup-motors"  # usage: pixi run setup-motors leader | follower
+set-camera = "python scripts/so101.py set-camera"    # usage: pixi run set-camera front --index 0   (RealSense: --type intelrealsense --serial N)
+set-option = "python scripts/so101.py set-option"    # usage: pixi run set-option follower max_relative_target=5   (any lerobot config field)
+setup-motors = "python scripts/so101.py setup-motors"
 calibrate = "python scripts/so101.py calibrate"      # usage: pixi run calibrate leader | follower
 teleop = "python scripts/so101.py teleop"            # uses both saved arms; no args needed
+# Bimanual: register each arm with `--side left|right`, then add `--bimanual` to teleop / record /
+# eval / replay / calibrate. See docs/bimanual_ja.md.
+# End-effector space: `pixi run ee-setup` once, then add `--ee` to teleop / record / replay / eval.
+ee-setup = "python scripts/so101.py ee-setup"        # download the SO-101 URDF from lerobot's bucket
 
 # --- Imitation-learning pipeline (record -> train -> eval) -------------------
 hf-login = "hf auth login"                           # log in before pushing datasets/policies
@@ -80,6 +90,8 @@ dashboard = "python scripts/monitor.py"
 train = "python scripts/so101.py train"              # usage: pixi run train --repo-id name [--policy act]
 eval = "python scripts/so101.py eval"                # usage: pixi run eval --policy <ckpt> --task "..." --repo-id eval_name
 policy-test = "python scripts/so101.py policy-test"  # offline inference smoke test (no robot needed)
+policy-server = "python scripts/so101.py policy-server"  # usage (GPU box): pixi run policy-server --policy <ckpt>; robot side: pixi run eval --server HOST ...
+test = "pytest -q tests"                             # offline checks of the commands the wrapper builds (no robot needed)
 
 # Low-level fallback if you prefer raw lerobot port detection:
 find-port = "lerobot-find-port"
@@ -92,5 +104,13 @@ find-port = "lerobot-find-port"
 [feature.molmoact2.pypi-dependencies]
 lerobot = { version = "==0.7.0", extras = ["molmoact2"] }
 
+# --- Optional environment: VLA policies (SmolVLA / pi0 / pi0.5 / GR00T) ------
+# All of them need transformers (+ peft / timm / ...), which the default hands-on
+# env does not carry. Train or run them with:  pixi run -e vla <task> ...
+# See docs/policies_ja.md.
+[feature.vla.pypi-dependencies]
+lerobot = { version = "==0.7.0", extras = ["smolvla", "pi", "groot", "peft"] }
+
 [environments]
 molmoact2 = ["molmoact2"]
+vla = ["vla"]

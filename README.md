@@ -17,7 +17,7 @@ which adds the Feetech servo SDK used to drive SO-100 / SO-101 teleop arms.
 
 The lab assumes both the leader and follower are assembled and the six motors on each arm have IDs 1–6. Complete any outstanding preparation before class.
 
-- If motor IDs have yet to be assigned, set up the environment in steps 1–2, then follow the [motor ID setup guide](docs/motor_setup.md).
+- If motor IDs have yet to be assigned, follow the [motor ID setup guide](docs/motor_setup.md).
 - If an arm still needs assembly, follow the official LeRobot instructions for your model. [SO-101](https://huggingface.co/docs/lerobot/en/so101) / [SO-100](https://huggingface.co/docs/lerobot/so100)
 
 ## Lab workflow
@@ -49,6 +49,8 @@ The lab assumes both the leader and follower are assembled and the six motors on
 | `python` | `3.12.*` | conda-forge | Required by lerobot 0.5.x |
 | `ffmpeg` | `>=7.0,<8` | conda-forge | Video encode/decode; lerobot's decoder (`torchcodec`) supports ffmpeg ≤ 7 |
 | `lerobot[feetech,core-scripts,training]` | `==0.7.0` | PyPI | LeRobot + `rustypot` Feetech driver, record/teleop/viz scripts, training |
+| `lerobot[intelrealsense,kinematics,remote,diffusion]` | same | PyPI | RealSense cameras, end-effector space (FK / IK), policy server, Diffusion Policy ([docs/advanced.md](./docs/advanced.md)) |
+| `lerobot[smolvla,pi,groot,peft]` | same | PyPI | VLA policies; only in the separate environment `pixi run -e vla ...` |
 
 The pins are explained under [Why these versions?](#why-these-versions) below.
 
@@ -158,9 +160,15 @@ role**, after which no command needs a port or id. The saved ports live in
 `.so101_arms.json` (git-ignored, machine-local). The flow for a configured arm is
 **register port → check both arms → calibrate → teleoperate**.
 
-> The default device types are `so101_leader` / `so101_follower`. For SO-100 or
-> Koch arms, pass `--type` when registering, e.g.
+> The default device types are `so101_leader` / `so101_follower`. For SO-100
+> arms, pass `--type` when registering, e.g.
 > `pixi run set-port leader --type so100_leader`.
+> (Arms with Dynamixel servos, such as Koch, will not run: this environment does not install their driver.)
+
+> **Two leaders + two followers (bimanual)**: see [docs/bimanual.md](./docs/bimanual.md). The same commands
+> take `--side left|right` and `--bimanual`, and the single-arm registration is kept.
+> RealSense cameras, Diffusion / VLA policies, recording in end-effector space and inference on a GPU machine
+> (policy server) are covered in [docs/advanced.md](./docs/advanced.md).
 
 ### 5.1 Register each arm's port (once)
 
@@ -175,9 +183,9 @@ unplug it, so it always picks the right one. It also stores a calibration `id`
 (default `my_awesome_leader_arm` / `my_awesome_follower_arm`); pass `--id NAME`
 to choose your own.
 
-### 5.2 Check both arms without writing motor IDs
+### 5.2 Check both arms
 
-**Keep the existing IDs on preconfigured arms**, even when switching computers.
+Connect both arms and check motor responses and joint positions on each.
 
 ```bash
 pixi run check follower
@@ -185,10 +193,8 @@ pixi run check leader
 ```
 
 - IDs 1–6 respond on both arms and positions are in range → continue to 5.3.
-- Any `NO RESPONSE` → stop, check power, cables and ports, then repeat the check. Silence alone cannot establish that IDs are unassigned.
-- Out of range or unsure of setup history → ask the instructor. Leave IDs unchanged.
-
-For unconfigured or replacement motors, see the [instructor procedure](docs/motor_setup.md).
+- Any `NO RESPONSE` → stop, check power, cables and ports, then repeat the check.
+- Out of range or unsure of setup history → ask the instructor.
 
 ### 5.3 Check, calibrate, teleoperate
 
@@ -205,6 +211,23 @@ to spot a non-responding motor or a joint that is out of range before calibratin
 `calibrate` has two steps: (1) put every joint at the **middle of its range** and press Enter, (2) sweep every joint
 end to end and press Enter. For what the middle pose looks like, watch the official [calibration video in the SO-101 docs](https://huggingface.co/docs/lerobot/main/en/so101#calibration-video)
 ([direct link to the video file](https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/lerobot/calibrate_so101_2.mp4)). The command also prints a diagram of the pose and the same URL.
+
+Joint by joint, the pose for step (1) is the following (the official video shows it [at about 9 s](https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/lerobot/calibrate_so101_2.mp4#t=9)).
+
+| # | Joint | Pose for step (1) |
+|---|---|---|
+| 1 | `shoulder_pan` | arm points straight forward (centred left/right) |
+| 2 | `shoulder_lift` | upper arm stands vertical |
+| 3 | `elbow_flex` | forearm is horizontal, pointing forward |
+| 4 | `wrist_flex` | gripper is in line with the forearm |
+| 5 | `wrist_roll` | follower: **moving jaw on top, fixed jaw straight below it**. Leader: **trigger (the moving part) on top, handle straight below it** |
+| 6 | `gripper` | half open |
+
+**Take care with `wrist_roll`.** The diagram in the terminal is a side view, so it cannot show how the wrist is rolled.
+Look at the gripper from its tip: the moving jaw and the fixed jaw must be stacked **one above the other**. Side by side
+means it is 90° off, and the fixed jaw on top means it is 180° off. `wrist_roll` is treated as a full-turn motor, so
+step (2) does not record a range for it and its zero comes from the step (1) pose alone. Any error here goes straight
+into the angle. `pixi run calibrate <role>` prints this list and a tip-on view of the correct orientation.
 
 ### 5.4 See the cameras during teleop
 
@@ -247,7 +270,7 @@ Official guide: <https://huggingface.co/docs/lerobot>.
 #### Teleop error: `Failed to write 'Lock' on id_=N … There is no status packet!`
 
 A motor on that bus did not answer. `pixi run check <role>` shows which one
-(`NO RESPONSE`). Check power, cables and port, then repeat the check. Leave IDs unchanged.
+(`NO RESPONSE`). Check power, cables and port, then repeat the check.
 
 #### Calibration error: `Magnitude <N> exceeds 2047`
 
@@ -262,7 +285,7 @@ Fix it in this order:
 1. **Find the offending joint and re-center it.** `pixi run check <role>` flags
    any joint as `OUT OF RANGE`. Move that joint toward the middle of its travel
    (so `true_pos` is near 2047, not near 0 or 4095) and re-run calibration.
-2. Recheck connections and joint positions. Ask the instructor if the error persists. Leave IDs unchanged.
+2. Recheck connections and joint positions. Ask the instructor if the error persists.
 3. **Remount the horn.** If a joint physically cannot reach a centered position,
    its servo horn/gear was assembled off-center — loosen it and remount with the
    joint at mid-range, following the SO-101 assembly guide.
@@ -327,9 +350,10 @@ pixi run train --repo-id record-test          # ACT; device auto-detected (mps/c
 
 - Defaults: `--policy act`, `--job-name <policy>_<dataset>`,
   `--output-dir outputs/train/<job>`, no Hub push, no W&B.
-- Training length: `--steps N` sets the total number of training steps (e.g.
-  `pixi run train --repo-id record-test --steps 20000`). Related: `--batch-size`,
-  `--save-freq` (checkpoint every N steps). Any other lerobot flag is forwarded
+- Training length: the default is **1000 steps**, with checkpoints saved at **500 and 1000** (short enough for a
+  hands-on session; LeRobot's own default is 100,000 steps). Use `--steps N` for a real run (e.g.
+  `pixi run train --repo-id record-test --steps 20000`). Unless told otherwise two checkpoints are saved, at the
+  midpoint and at the end; `--save-freq N` saves every N steps instead. Related: `--batch-size`. Any other lerobot flag is forwarded
   too (e.g. `--log_freq=100 --env_eval_freq=0`).
 - Options: `--policy diffusion|smolvla|…`, `--device cuda|mps|cpu`, `--trackio`,
   `--push-repo-id my_policy`. Resume with
@@ -358,6 +382,9 @@ pixi run eval \
 - The inference device is auto-detected (`cuda` > `mps` > `cpu`); force it with `--device cuda`.
 - To run the pretrained **MolmoAct2** VLA zero-shot on an SO-101, see
   [docs/molmoact2_so101.md](./docs/molmoact2_so101.md) (separate env `pixi run -e molmoact2 ...`, NVIDIA GPU required).
+- Training policies other than ACT (`--policy diffusion` / `smolvla` / `pi0` / `pi05` / `groot`), and running the
+  policy on a GPU machine when the robot's computer has none (`pixi run policy-server` and `eval --server`):
+  see [docs/advanced.md](./docs/advanced.md).
 
 All three forward extra lerobot flags (e.g. `--dataset.episode_time_s=30`), and
 `--no-cameras` / `--no-display` behave as in `teleop`.
@@ -505,30 +532,42 @@ machine; the keyboard listener and Rerun window are also unavailable headless
 
 ## Safety: gentle motion & stopping
 
-**Slow the follower (avoid the scary snap).** By default the follower drives to
-the leader's pose at full servo speed, so it snaps hard if the two arms start far
-apart. Cap the per-step motion with `--max-rel` — the **maximum degrees one joint
-may move per control step** — so the follower ramps up gently and can never make
-a sudden large move:
+**The follower guard (on by default).** `teleop` / `record` / `replay` / `eval` start the official
+LeRobot command through `scripts/arm_guard.py`, which adds three behaviours to the follower.
+(As of 2026-12-06: the commands sent to the motors are checked in tests against a fake motor bus.
+**Not run on a robot yet** — keep a hand on the power switch the first time.)
+
+| Behaviour | Default | Change it |
+|---|---|---|
+| **Gentle start**: approach the first target (the leader's pose, the first replayed frame, the policy's first output) at a limited speed; the limit is lifted once the arm has caught up | 40 units/s (90° takes about 2 s) | `--sync-speed 20`; off with `--sync-speed 0` |
+| **Return to the start pose on exit**: drive back to the pose the arm was resting in when the command started, then release the torque (Ctrl+C, Esc and normal exit alike) | on | `--no-return-home` |
+| **Stop on overload**: when a motor's load stays above the limit for 1 s, stop pushing and end the command | 90% of the maximum torque | `--max-load 70`; off with `--max-load 0` |
+
+- Units are those of the joint positions (percent of the calibrated range by default; degrees with `--ee` or `use_degrees=true`).
+- On exit a line `[arm guard] peak load: shoulder_lift 43%, ...` shows the highest load of each joint during the run;
+  use it to choose `--max-load`.
+- A second **Ctrl+C** on the way back releases the torque where the arm is.
+- After an overload stop the arm does **not** return (it may be pressing on something). The torque is released right after, so support the arm.
+- The way back is a straight line per joint: keep the table clear.
+- `--no-guard` runs LeRobot as it is. On a bimanual robot each arm is guarded on its own.
+
+**Cap the per-step motion (`--max-rel`).** A limit that stays on for the whole run: the **maximum amount one joint
+may move per control step**, so the arm can never make a sudden large move. Most useful for autonomous runs:
 
 ```bash
-pixi run teleop --max-rel 5        # start around 3–8; smaller = gentler but laggier on fast moves
-pixi run eval   --max-rel 5 ...    # also recommended for autonomous policy runs
-pixi run record --max-rel 5 ...
+pixi run eval   --max-rel 5 ...    # start around 3–8; smaller = gentler but cannot follow fast moves
+pixi run teleop --max-rel 5
+pixi run replay --max-rel 5 ...
 ```
-
-Also move the leader **close to the follower's current pose before you start**, so
-there's no big initial gap to close.
 
 **Stopping a run.**
 
-- Press **→** to end the current episode, or **Esc** to stop the whole session.
-  On stop, lerobot disconnects and **disables torque, so the arm goes limp**.
-- **Ctrl+C** runs the same cleanup (torque off), so killing the program does
-  de-energize the arm — *unless* you `kill -9` (then torque stays on, holding the
+- Press **→** to end the current episode, or **Esc** to stop the whole session (`teleop`: **Ctrl+C**).
+  On stop the arm returns to its start pose and then **the torque is disabled, so it goes limp**.
+- **Ctrl+C** runs the same cleanup — *unless* you `kill -9` (then torque stays on, holding the
   last position).
-- ⚠️ Torque-off means a **raised arm drops** under gravity — support it and keep
-  the area below clear.
+- ⚠️ With `--no-return-home` / `--no-guard`, after an overload stop, or after a second Ctrl+C on the way back,
+  the torque is released on the spot and a **raised arm drops** — support it and keep the area below clear.
 - (macOS: the →/Esc keys need Input Monitoring permission and a focused terminal,
   same as recording — see Step 6.1.)
 
@@ -675,7 +714,11 @@ for everyone.
 ├── pixi.toml          # environment definition (edit this)
 ├── pixi.lock          # resolved versions for every platform (commit, don't edit)
 ├── scripts/
-│   └── so101.py       # arm CLI: set-port/check/setup-motors/calibrate/teleop + record/replay/viz/upload/train/eval
+│   ├── so101.py       # arm CLI: set-port/check/calibrate/teleop + record/replay/viz/upload/train/eval
+│   ├── arm_guard.py   # follower guard: gentle start, return to the start pose on exit, stop on overload
+│   └── ee_launch.py   # end-effector mode (--ee): starts official commands with the kinematic steps plugged in
+├── tests/             # robot-free tests (`pixi run test`): built commands are checked with the official parser
+├── docs/              # bimanual (bimanual.md), more features (advanced.md), MolmoAct2, motor setup
 ├── .so101_arms.json   # saved per-role ports (git-ignored, created by set-port)
 ├── README.md          # this file
 └── README_ja.md       # Japanese version
