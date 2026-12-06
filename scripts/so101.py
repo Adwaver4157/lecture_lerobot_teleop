@@ -1010,6 +1010,9 @@ def record(
     ]
     if resume:
         cmd.append("--resume=true")
+        # lerobot >=0.7 only appends to a dataset whose folder is named explicitly.
+        if not any(a.startswith("--dataset.root") for a in extra):
+            cmd.append(f"--dataset.root={_dataset_root(repo)}")
     if episode_time is not None:
         cmd.append(f"--dataset.episode_time_s={episode_time}")
     if reset_time is not None:

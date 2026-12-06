@@ -118,6 +118,24 @@ def test_bimanual_record_is_accepted_by_lerobot(cli: Harness, parse: Any) -> Non
     assert cfg.dataset.num_episodes == 2
 
 
+def test_resuming_a_recording_names_the_dataset_folder(cli: Harness, parse: Any) -> None:
+    """lerobot 0.7 refuses to append to a dataset unless it is told the folder explicitly."""
+    from lerobot.scripts.lerobot_record import RecordConfig
+
+    cli.write(BIMANUAL)
+    cli.invoke("record", "--bimanual", "--task", "fold", "--repo-id", "bi_test", "--episodes", "2", "--resume")
+    cfg = parse(RecordConfig, cli.cmd)
+    assert cfg.resume is True
+    assert cfg.dataset.root is not None
+    assert Path(cfg.dataset.root) == so101._dataset_root("tester/bi_test")
+
+    cli.invoke("record", "--bimanual", "--task", "fold", "--repo-id", "bi_test", "--episodes", "2")
+    assert not any(a.startswith("--dataset.root") for a in cli.cmd), "a new dataset goes to lerobot's default place"
+
+    cli.invoke("record", "--bimanual", "--task", "fold", "--repo-id", "bi_test", "--resume", "--dataset.root=/elsewhere")
+    assert [a for a in cli.cmd if a.startswith("--dataset.root")] == ["--dataset.root=/elsewhere"]
+
+
 def test_calibrate_one_side_writes_the_file_the_bimanual_robot_reads(cli: Harness, parse: Any) -> None:
     """BiSOFollower loads `<id>_left.json` from the single-arm calibration dir."""
     from lerobot.scripts.lerobot_calibrate import CalibrateConfig
