@@ -452,3 +452,53 @@ def test_ee_without_the_urdf_points_at_ee_setup(cli: Harness, monkeypatch: pytes
     result = cli.invoke("teleop", "--ee", ok=False)
     assert result.exit_code != 0
     assert "ee-setup" in result.output
+
+
+# --------------------------------------------------------------------------- shutdown
+
+
+class _FakeProc:
+    """A child that is still running when Ctrl+C arrives and exits cleanly right after."""
+
+    def __init__(self, waits: list[object]) -> None:
+        self.waits = waits
+        self.signals: list[str] = []
+
+    def wait(self, timeout: float | None = None) -> int:
+        outcome = self.waits.pop(0)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return int(outcome)  # type: ignore[call-overload]
+
+    def terminate(self) -> None:
+        self.signals.append("terminate")
+
+    def kill(self) -> None:
+        self.signals.append("kill")
+
+
+def test_ctrl_c_still_closes_the_viewer_and_lets_lerobot_stop_the_arms(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Teleop ends with Ctrl+C: the viewer cleanup must run, and the child must not be killed
+    while it is disconnecting the robot."""
+    import typer
+
+    proc = _FakeProc([KeyboardInterrupt(), 0])
+    closed: list[set[int]] = []
+    monkeypatch.setattr(so101.subprocess, "Popen", lambda cmd: proc)
+    monkeypatch.setattr(so101, "_rerun_pids", lambda: set())
+    monkeypatch.setattr(so101, "_kill_new_rerun", closed.append)
+
+    with pytest.raises(typer.Exit) as exit_info:
+        so101._run(["lerobot-teleoperate"], cleanup_rerun=True)
+    assert exit_info.value.exit_code == 0
+    assert closed == [set()], "the viewer cleanup did not run after Ctrl+C"
+    assert proc.signals == [], "lerobot was interrupted while shutting down"
+
+
+def test_a_command_that_ignores_ctrl_c_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    stuck = subprocess.TimeoutExpired("x", 1)
+    proc = _FakeProc([KeyboardInterrupt(), stuck, 143])
+    assert so101._wait(proc, grace_s=0.01) == 143  # type: ignore[arg-type]
+    assert proc.signals == ["terminate"]

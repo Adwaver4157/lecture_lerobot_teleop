@@ -843,10 +843,41 @@ def _run(cmd: list[str], cleanup_rerun: bool = False) -> None:
     if cmd[0] == "lerobot-train":
         from train_monitor import launch
         raise typer.Exit(launch(cmd))
-    rc = subprocess.run(cmd).returncode
-    if cleanup_rerun:
-        _kill_new_rerun(before)
+    if before:
+        typer.secho(
+            f"(a Rerun viewer is already open (pid {', '.join(map(str, sorted(before)))}); this run reuses it "
+            "and will leave it open. Close that window first to have the viewer closed on exit.)",
+            fg="yellow",
+        )
+    proc = subprocess.Popen(cmd)
+    try:
+        rc = _wait(proc)
+    finally:
+        # Also on Ctrl+C, which is how a teleop session normally ends.
+        if cleanup_rerun:
+            _kill_new_rerun(before)
     raise typer.Exit(rc)
+
+
+def _wait(proc: subprocess.Popen, grace_s: float = 15.0) -> int:
+    """Wait for the lerobot command; on Ctrl+C give it time to stop the arms itself.
+
+    Ctrl+C reaches the child as well, and lerobot answers it by disconnecting the robot (which
+    releases the motors cleanly). `subprocess.run` would kill the child a quarter of a second
+    later, so wait for it here and only force it if it does not exit.
+    """
+    try:
+        return proc.wait()
+    except KeyboardInterrupt:
+        try:
+            return proc.wait(timeout=grace_s)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):  # stuck, or a second Ctrl+C
+            proc.terminate()
+            try:
+                return proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                return proc.wait()
 
 
 @app.command(context_settings=PASSTHROUGH)
