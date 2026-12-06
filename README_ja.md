@@ -197,6 +197,23 @@ pixi run teleop            # リーダーでフォロワーを操作 — port/id
 「真ん中」の姿勢の見本は、公式の校正動画で確認できます: [SO-101 ドキュメントの Calibration video](https://huggingface.co/docs/lerobot/main/en/so101#calibration-video)
 （[動画ファイルを直接開く](https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/lerobot/calibrate_so101_2.mp4)）。実行時にもターミナルに姿勢の図と同じ URL が表示されます。
 
+手順 (1) の姿勢を関節ごとに書くと次のとおりです（公式動画の [9 秒付近](https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/lerobot/calibrate_so101_2.mp4#t=9) がこの姿勢）。
+
+| # | 関節 | 手順 (1) の姿勢 |
+|---|---|---|
+| 1 | `shoulder_pan` | アームを正面（左右の中央）に向ける |
+| 2 | `shoulder_lift` | 上腕を垂直に立てる |
+| 3 | `elbow_flex` | 前腕を水平にして前へ向ける |
+| 4 | `wrist_flex` | グリッパーを前腕と一直線にする |
+| 5 | `wrist_roll` | フォロワー: **動く爪が真上、固定の爪が真下**。リーダー: **トリガー（動く側）が真上、ハンドルが真下** |
+| 6 | `gripper` | 半開き |
+
+**`wrist_roll` は特に注意してください。** ターミナルの図は真横から見た図なので、手首のひねりは読み取れません。
+グリッパーを先端側から見て、動く爪と固定の爪が**上下に**並んでいれば正しい向きです。左右に並んでいたら 90° ずれ、
+固定の爪が上なら 180° ずれています。`wrist_roll` は一回転できるモータとして扱われるため、手順 (2) では可動域を記録せず、
+原点は手順 (1) の姿勢だけで決まります。ここでずれると、そのずれがそのまま角度に乗ります。
+`pixi run calibrate <role>` は実行時にこの一覧と、先端側から見た向きの図を表示します。
+
 ### 5.4 テレオペ中にカメラを見る
 
 フォロワーにカメラを登録すると、`teleop` がそれを付与し、[Rerun](https://rerun.io) ビューアに

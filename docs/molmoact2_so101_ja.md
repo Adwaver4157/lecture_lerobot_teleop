@@ -33,6 +33,7 @@ pixi run calibrate follower
 **校正は丁寧に行ってください。** このモデルは関節角の絶対値（度）を入力と出力に使います。
 校正の最初の「全関節を可動域の真ん中にする」がずれると、その分だけ指令もずれます。
 真ん中の姿勢の見本は[公式の校正動画](https://huggingface.co/docs/lerobot/main/en/so101#calibration-video)で確認してください。
+関節ごとの姿勢、とくに横からの図では分からない `wrist_roll` の向きは、README §5.3 の表にあります。
 
 ## 2. MolmoAct2 用の環境を入れる
 

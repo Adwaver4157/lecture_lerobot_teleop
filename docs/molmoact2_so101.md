@@ -35,6 +35,7 @@ pixi run calibrate follower
 **Calibrate carefully.** This model uses absolute joint angles (degrees) as input and output. Any error in the first
 calibration step ("move every joint to the middle of its range") shifts the commands by the same amount.
 See the official [calibration video](https://huggingface.co/docs/lerobot/main/en/so101#calibration-video) for what the middle pose looks like.
+The table in README §5.3 gives the pose joint by joint, including the `wrist_roll` orientation, which a side view cannot show.
 
 ## 2. Install the MolmoAct2 environment
 

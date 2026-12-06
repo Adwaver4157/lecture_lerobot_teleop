@@ -436,6 +436,46 @@ def setup_motors(
     raise typer.Exit(0)
 
 
+# What each end of the gripper is called on each arm, for the wrist_roll line of the guide.
+# (top EN, bottom EN, top JA, bottom JA, top label, bottom label); labels go in the boxes of the figure.
+_WRIST_ROLL_PARTS: dict[str, tuple[str, str, str, str, str, str]] = {
+    "follower": ("moving jaw", "fixed jaw", "動く爪", "固定の爪", "MOVING", "FIXED"),
+    "leader": ("trigger (moving part)", "handle", "トリガー（動く側）", "ハンドル", "TRIGGER", "HANDLE"),
+}
+
+
+def _middle_pose_guide(role: str) -> str:
+    """Per-joint description of the pose lerobot-calibrate asks for in its first step.
+
+    lerobot prints a side-view diagram, which cannot show the roll of the wrist. wrist_roll is a
+    full-turn motor, so its zero comes from this pose alone: the range sweep does not correct it.
+    """
+    top_en, bottom_en, top_ja, bottom_ja, top_label, bottom_label = _WRIST_ROLL_PARTS[role]
+    top, bottom = f"{top_label:^9}", f"{bottom_label:^9}"
+    return f"""
+Step 1 pose, joint by joint / 手順 1 の姿勢（関節ごと）
+  1 shoulder_pan   arm points straight forward          / アームを正面（左右の中央）に向ける
+  2 shoulder_lift  upper arm stands vertical            / 上腕を垂直に立てる
+  3 elbow_flex     forearm is horizontal, pointing fwd  / 前腕を水平にして前へ向ける
+  4 wrist_flex     gripper in line with the forearm     / グリッパーを前腕と一直線にする
+  5 wrist_roll     {top_en} on TOP, {bottom_en} straight BELOW it
+                   / {top_ja}が真上、{bottom_ja}が真下
+  6 gripper        half open                            / 半開き
+
+wrist_roll, seen from the gripper tip looking back at the arm / 先端側から腕を見た図:
+
+        OK                 NG (rolled 90°)           NG (upside down)
+    ┌─────────┐          ┌─────────┬─────────┐         ┌─────────┐
+    │{top}│          │{top}│{bottom}│         │{bottom}│
+    ├─────────┤          └─────────┴─────────┘         ├─────────┤
+    │{bottom}│                                        │{top}│
+    └─────────┘                                        └─────────┘
+
+wrist_roll's zero is taken from this pose only (step 2 does not fix it), so get it level here.
+wrist_roll の原点はこの姿勢だけで決まります（手順 2 では補正されません）。ここで水平・垂直を合わせてください。
+"""
+
+
 @app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
 def calibrate(ctx: typer.Context, role: Role) -> None:
     """Run lerobot-calibrate for ROLE using the saved port/id. Extra flags are forwarded."""
@@ -448,6 +488,7 @@ def calibrate(ctx: typer.Context, role: Role) -> None:
         f"--{p}.id={info['id']}",
         *ctx.args,
     ]
+    typer.echo(_middle_pose_guide(role.value))
     typer.secho("$ " + " ".join(cmd), fg="blue")
     raise typer.Exit(subprocess.run(cmd).returncode)
 

@@ -204,6 +204,23 @@ to spot a non-responding motor or a joint that is out of range before calibratin
 end to end and press Enter. For what the middle pose looks like, watch the official [calibration video in the SO-101 docs](https://huggingface.co/docs/lerobot/main/en/so101#calibration-video)
 ([direct link to the video file](https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/lerobot/calibrate_so101_2.mp4)). The command also prints a diagram of the pose and the same URL.
 
+Joint by joint, the pose for step (1) is the following (the official video shows it [at about 9 s](https://huggingface.co/datasets/huggingface/documentation-images/resolve/main/lerobot/calibrate_so101_2.mp4#t=9)).
+
+| # | Joint | Pose for step (1) |
+|---|---|---|
+| 1 | `shoulder_pan` | arm points straight forward (centred left/right) |
+| 2 | `shoulder_lift` | upper arm stands vertical |
+| 3 | `elbow_flex` | forearm is horizontal, pointing forward |
+| 4 | `wrist_flex` | gripper is in line with the forearm |
+| 5 | `wrist_roll` | follower: **moving jaw on top, fixed jaw straight below it**. Leader: **trigger (the moving part) on top, handle straight below it** |
+| 6 | `gripper` | half open |
+
+**Take care with `wrist_roll`.** The diagram in the terminal is a side view, so it cannot show how the wrist is rolled.
+Look at the gripper from its tip: the moving jaw and the fixed jaw must be stacked **one above the other**. Side by side
+means it is 90° off, and the fixed jaw on top means it is 180° off. `wrist_roll` is treated as a full-turn motor, so
+step (2) does not record a range for it and its zero comes from the step (1) pose alone. Any error here goes straight
+into the angle. `pixi run calibrate <role>` prints this list and a tip-on view of the correct orientation.
+
 ### 5.4 See the cameras during teleop
 
 Register one or more cameras on the follower, then `teleop` attaches them and
