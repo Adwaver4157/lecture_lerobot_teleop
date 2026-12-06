@@ -95,7 +95,9 @@ def parse(monkeypatch: pytest.MonkeyPatch) -> Callable[[type, list[str]], Any]:
     import draccus
 
     def _parse(config_class: type, cmd: list[str]) -> Any:
-        args = [a for a in cmd if a.startswith("--")]
+        # Flags before the lerobot command belong to a launcher of this repo, not to lerobot.
+        start = next((i for i, a in enumerate(cmd) if a.startswith("lerobot-")), 0)
+        args = [a for a in cmd[start:] if a.startswith("--")]
         monkeypatch.setattr(sys, "argv", ["prog", *args])
         return draccus.parse(config_class=config_class, args=args)
 

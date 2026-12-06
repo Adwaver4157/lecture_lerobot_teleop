@@ -303,14 +303,47 @@ def _urdf_path(urdf: str | None = None) -> str:
     return str(path)
 
 
-def _launch(target: str, ee: bool, urdf: str | None, bimanual: bool, cpu_load: bool = False) -> list[str]:
-    """The command to start: the lerobot CLI itself, or the end-effector launcher wrapping it."""
-    if not ee:
-        return [target]
-    if bimanual:
-        raise typer.BadParameter("--ee is single-arm only: lerobot's SO kinematic steps handle one arm.")
-    launcher = [sys.executable, str(Path(__file__).with_name("ee_launch.py")), "--urdf", _urdf_path(urdf)]
-    return [*launcher, *(["--cpu-load"] if cpu_load else []), target]
+def _guard_args(guard: bool, sync_speed: float, return_home: bool, max_load: float) -> list[str] | None:
+    """Flags for the follower guard (scripts/arm_guard.py); None runs the command without it."""
+    if not guard:
+        return None
+    from arm_guard import MAX_LOAD, SYNC_SPEED
+
+    args: list[str] = []
+    if sync_speed != SYNC_SPEED:
+        args += ["--sync-speed", f"{sync_speed:g}"]
+    if max_load != MAX_LOAD:
+        args += ["--max-load", f"{max_load:g}"]
+    if not return_home:
+        args.append("--no-return-home")
+    return args
+
+
+def _launch(
+    target: str,
+    ee: bool,
+    urdf: str | None,
+    bimanual: bool,
+    cpu_load: bool = False,
+    guard: list[str] | None = None,
+) -> list[str]:
+    """The command to start: the lerobot CLI itself, or a launcher of this repo wrapping it.
+
+    The launchers start the unmodified lerobot command after plugging in the follower guard
+    (GUARD: its flags, None = off), the end-effector pipelines (EE) or the CPU-first weight loading.
+    """
+    scripts = Path(__file__).parent
+    cpu = ["--cpu-load"] if cpu_load else []
+    if ee:
+        if bimanual:
+            raise typer.BadParameter("--ee is single-arm only: lerobot's SO kinematic steps handle one arm.")
+        guard_flags = ["--no-guard"] if guard is None else guard
+        return [sys.executable, str(scripts / "ee_launch.py"), "--urdf", _urdf_path(urdf), *guard_flags, *cpu, target]
+    if guard is not None:
+        return [sys.executable, str(scripts / "arm_guard.py"), *guard, *cpu, target]
+    if cpu_load:
+        return [sys.executable, str(scripts / "rollout_cpu_load.py")]
+    return [target]
 
 
 def _ee_flags(ee: bool, extra: list[str], **devices: dict) -> list[str]:
@@ -484,6 +517,11 @@ SIDE_OPTION = typer.Option(None, "--side", help="left / right: this arm of a bim
 BIMANUAL_OPTION = typer.Option(False, "--bimanual", help="Use the bimanual pair registered with --side.")
 EE_OPTION = typer.Option(False, "--ee", help="End-effector (Cartesian) space instead of joints; single arm. Needs `ee-setup` once.")
 URDF_OPTION = typer.Option(None, "--urdf", help="URDF for --ee (default: the SO-101 one from `ee-setup`).")
+# Follower guard (scripts/arm_guard.py), on by default for every command that moves the arm.
+GUARD_OPTION = typer.Option(True, "--guard/--no-guard", help="Guard the follower: gentle start, return to the start pose on exit, stop on overload. --no-guard runs plain lerobot.")
+SYNC_SPEED_OPTION = typer.Option(40.0, "--sync-speed", help="Gentle start: speed at which the follower approaches its first target (robot units per second, about degrees/s). 0 = jump as lerobot does.")
+RETURN_HOME_OPTION = typer.Option(True, "--return-home/--no-return-home", help="On exit, drive back to the pose the arm started in before the torque is released.")
+MAX_LOAD_OPTION = typer.Option(90.0, "--max-load", help="Stop when a motor stays above this load for 1 s (percent of its maximum torque). 0 = never stop.")
 
 
 @app.command("find-port")
@@ -894,6 +932,10 @@ def teleop(
     display: bool = typer.Option(True, "--display/--no-display", help="Show camera & joint data in the Rerun viewer."),
     keep_viewer: bool = typer.Option(False, "--keep-viewer", help="Leave the Rerun viewer open after exit (default: close the viewer this run spawned)."),
     cameras: bool = typer.Option(True, "--cameras/--no-cameras", help="Attach the follower's registered cameras."),
+    guard: bool = GUARD_OPTION,
+    sync_speed: float = SYNC_SPEED_OPTION,
+    return_home: bool = RETURN_HOME_OPTION,
+    max_load: float = MAX_LOAD_OPTION,
 ) -> None:
     """Run lerobot-teleoperate using both saved arms (+ registered cameras). Extra flags are forwarded."""
     cfg = _load()
@@ -901,7 +943,7 @@ def teleop(
     foll = _entry(cfg, "follower", bimanual)
     extra = list(ctx.args)
     cmd = [
-        *_launch("lerobot-teleoperate", ee, urdf, bimanual),
+        *_launch("lerobot-teleoperate", ee, urdf, bimanual, guard=_guard_args(guard, sync_speed, return_home, max_load)),
         *_device_flags("robot", foll),
         *_device_flags("teleop", lead),
         *_ee_flags(ee, extra, robot=foll, teleop=lead),
@@ -930,6 +972,10 @@ def record(
     display: bool = typer.Option(True, "--display/--no-display"),
     keep_viewer: bool = typer.Option(False, "--keep-viewer", help="Leave the Rerun viewer open after exit (default: close it)."),
     cameras: bool = typer.Option(True, "--cameras/--no-cameras"),
+    guard: bool = GUARD_OPTION,
+    sync_speed: float = SYNC_SPEED_OPTION,
+    return_home: bool = RETURN_HOME_OPTION,
+    max_load: float = MAX_LOAD_OPTION,
 ) -> None:
     """Record a teleoperated dataset (lerobot-record) using both saved arms + cameras. Extra flags forwarded.
 
@@ -945,7 +991,7 @@ def record(
     lead = _entry(cfg, "leader", bimanual)
     foll = _entry(cfg, "follower", bimanual)
     extra = list(ctx.args)
-    head = _launch("lerobot-record", ee, urdf, bimanual)
+    head = _launch("lerobot-record", ee, urdf, bimanual, guard=_guard_args(guard, sync_speed, return_home, max_load))
     repo = _resolve_repo(repo_id, for_creation=not resume)
     _maybe_overwrite(repo, overwrite)
     cmd = [
@@ -1073,6 +1119,10 @@ def evaluate(
     display: bool = typer.Option(True, "--display/--no-display"),
     keep_viewer: bool = typer.Option(False, "--keep-viewer", help="Leave the Rerun viewer open after exit (default: close it)."),
     cameras: bool = typer.Option(True, "--cameras/--no-cameras"),
+    guard: bool = GUARD_OPTION,
+    sync_speed: float = SYNC_SPEED_OPTION,
+    return_home: bool = RETURN_HOME_OPTION,
+    max_load: float = MAX_LOAD_OPTION,
 ) -> None:
     """Run a trained policy on the follower and record eval episodes (lerobot-rollout, episodic strategy).
 
@@ -1089,6 +1139,7 @@ def evaluate(
     cfg = _load()
     foll = _entry(cfg, "follower", bimanual)  # the policy drives the follower; no leader needed
     extra = list(ctx.args)
+    guard_args = _guard_args(guard, sync_speed, return_home, max_load)
     if server:
         if ee:
             raise typer.BadParameter(
@@ -1097,7 +1148,7 @@ def evaluate(
             )
         # The server owns the policy and its device; lerobot rejects --policy / --device here.
         host = server if ":" in server else f"{server}:{POLICY_SERVER_PORT}"
-        head = ["lerobot-rollout"]
+        head = _launch("lerobot-rollout", False, None, bimanual, guard=guard_args)
         policy_flags = [
             "--inference.type=remote",
             f"--inference.endpoint={server if '/' in server else f'tcp/{host}'}",
@@ -1106,11 +1157,7 @@ def evaluate(
         ]
     else:
         # = lerobot-rollout, but loads weights on CPU first so large policies (MolmoAct2) fit a 16 GB GPU.
-        head = (
-            _launch("lerobot-rollout", ee, urdf, bimanual, cpu_load=True)
-            if ee
-            else [sys.executable, str(Path(__file__).with_name("rollout_cpu_load.py"))]
-        )
+        head = _launch("lerobot-rollout", ee, urdf, bimanual, cpu_load=True, guard=guard_args)
         policy_flags = [f"--policy.path={_resolve_policy(policy)}"]
     repo = _resolve_repo(repo_id, for_creation=True)
     _maybe_overwrite(repo, overwrite)
@@ -1265,18 +1312,24 @@ def replay(
     bimanual: bool = BIMANUAL_OPTION,
     ee: bool = EE_OPTION,
     urdf: str = URDF_OPTION,
+    max_rel: float = typer.Option(None, "--max-rel", help="Safety cap: max degrees a follower joint may move per control step (e.g. 5)."),
+    guard: bool = GUARD_OPTION,
+    sync_speed: float = SYNC_SPEED_OPTION,
+    return_home: bool = RETURN_HOME_OPTION,
+    max_load: float = MAX_LOAD_OPTION,
 ) -> None:
     """Replay one recorded episode on the follower (lerobot-replay). Extra flags are forwarded."""
     cfg = _load()
     foll = _entry(cfg, "follower", bimanual)  # replay drives the follower; no leader/cameras needed
     extra = list(ctx.args)
     cmd = [
-        *_launch("lerobot-replay", ee, urdf, bimanual),
+        *_launch("lerobot-replay", ee, urdf, bimanual, guard=_guard_args(guard, sync_speed, return_home, max_load)),
         *_device_flags("robot", foll),
         *_ee_flags(ee, extra, robot=foll),
         f"--dataset.repo_id={_resolve_repo(repo_id)}",
         f"--dataset.episode={episode}",
     ]
+    _add_max_rel(cmd, foll, extra, max_rel)
     _run(cmd + extra)
 
 

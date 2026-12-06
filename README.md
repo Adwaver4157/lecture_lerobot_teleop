@@ -511,30 +511,42 @@ machine; the keyboard listener and Rerun window are also unavailable headless
 
 ## Safety: gentle motion & stopping
 
-**Slow the follower (avoid the scary snap).** By default the follower drives to
-the leader's pose at full servo speed, so it snaps hard if the two arms start far
-apart. Cap the per-step motion with `--max-rel` — the **maximum degrees one joint
-may move per control step** — so the follower ramps up gently and can never make
-a sudden large move:
+**The follower guard (on by default).** `teleop` / `record` / `replay` / `eval` start the official
+LeRobot command through `scripts/arm_guard.py`, which adds three behaviours to the follower.
+(As of 2026-12-06: the commands sent to the motors are checked in tests against a fake motor bus.
+**Not run on a robot yet** — keep a hand on the power switch the first time.)
+
+| Behaviour | Default | Change it |
+|---|---|---|
+| **Gentle start**: approach the first target (the leader's pose, the first replayed frame, the policy's first output) at a limited speed; the limit is lifted once the arm has caught up | 40 units/s (90° takes about 2 s) | `--sync-speed 20`; off with `--sync-speed 0` |
+| **Return to the start pose on exit**: drive back to the pose the arm was resting in when the command started, then release the torque (Ctrl+C, Esc and normal exit alike) | on | `--no-return-home` |
+| **Stop on overload**: when a motor's load stays above the limit for 1 s, stop pushing and end the command | 90% of the maximum torque | `--max-load 70`; off with `--max-load 0` |
+
+- Units are those of the joint positions (percent of the calibrated range by default; degrees with `--ee` or `use_degrees=true`).
+- On exit a line `[arm guard] peak load: shoulder_lift 43%, ...` shows the highest load of each joint during the run;
+  use it to choose `--max-load`.
+- A second **Ctrl+C** on the way back releases the torque where the arm is.
+- After an overload stop the arm does **not** return (it may be pressing on something). The torque is released right after, so support the arm.
+- The way back is a straight line per joint: keep the table clear.
+- `--no-guard` runs LeRobot as it is. On a bimanual robot each arm is guarded on its own.
+
+**Cap the per-step motion (`--max-rel`).** A limit that stays on for the whole run: the **maximum amount one joint
+may move per control step**, so the arm can never make a sudden large move. Most useful for autonomous runs:
 
 ```bash
-pixi run teleop --max-rel 5        # start around 3–8; smaller = gentler but laggier on fast moves
-pixi run eval   --max-rel 5 ...    # also recommended for autonomous policy runs
-pixi run record --max-rel 5 ...
+pixi run eval   --max-rel 5 ...    # start around 3–8; smaller = gentler but cannot follow fast moves
+pixi run teleop --max-rel 5
+pixi run replay --max-rel 5 ...
 ```
-
-Also move the leader **close to the follower's current pose before you start**, so
-there's no big initial gap to close.
 
 **Stopping a run.**
 
-- Press **→** to end the current episode, or **Esc** to stop the whole session.
-  On stop, lerobot disconnects and **disables torque, so the arm goes limp**.
-- **Ctrl+C** runs the same cleanup (torque off), so killing the program does
-  de-energize the arm — *unless* you `kill -9` (then torque stays on, holding the
+- Press **→** to end the current episode, or **Esc** to stop the whole session (`teleop`: **Ctrl+C**).
+  On stop the arm returns to its start pose and then **the torque is disabled, so it goes limp**.
+- **Ctrl+C** runs the same cleanup — *unless* you `kill -9` (then torque stays on, holding the
   last position).
-- ⚠️ Torque-off means a **raised arm drops** under gravity — support it and keep
-  the area below clear.
+- ⚠️ With `--no-return-home` / `--no-guard`, after an overload stop, or after a second Ctrl+C on the way back,
+  the torque is released on the spot and a **raised arm drops** — support it and keep the area below clear.
 - (macOS: the →/Esc keys need Input Monitoring permission and a focused terminal,
   same as recording — see Step 6.1.)
 
@@ -682,6 +694,7 @@ for everyone.
 ├── pixi.lock          # resolved versions for every platform (commit, don't edit)
 ├── scripts/
 │   ├── so101.py       # arm CLI: set-port/check/calibrate/teleop + record/replay/viz/upload/train/eval
+│   ├── arm_guard.py   # follower guard: gentle start, return to the start pose on exit, stop on overload
 │   └── ee_launch.py   # end-effector mode (--ee): starts official commands with the kinematic steps plugged in
 ├── tests/             # robot-free tests (`pixi run test`): built commands are checked with the official parser
 ├── docs/              # bimanual (bimanual.md), more features (advanced.md), MolmoAct2, motor setup

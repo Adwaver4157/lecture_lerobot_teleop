@@ -28,6 +28,8 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
+import arm_guard
+
 # Joint order of the SO-100 / SO-101 bus; the kinematic steps index joints by this order.
 SO_MOTORS: list[str] = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"]
 
@@ -150,12 +152,14 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--bounds-max", type=_triple, default=(1.0, 1.0, 1.0), help="x,y,z upper bound [m].")
     parser.add_argument("--max-ee-step", type=float, default=0.10, help="Max EE travel per control step [m].")
     parser.add_argument("--cpu-load", action="store_true", help="Load policy weights on the CPU first.")
+    arm_guard.add_arguments(parser)  # the follower guard acts on the joint targets the IK step produces
     parser.add_argument("target", choices=sorted(TARGETS))
     parser.add_argument("rest", nargs=argparse.REMAINDER, help="Arguments of the lerobot command.")
     args = parser.parse_args(argv)
 
     if args.cpu_load:
         import rollout_cpu_load  # noqa: F401  (patches policy loading on import)
+    arm_guard.install_from(args)
 
     install(
         args.target,

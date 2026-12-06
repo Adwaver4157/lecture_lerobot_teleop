@@ -22,7 +22,7 @@ def test_single_teleop_keeps_the_original_flags(cli: Harness) -> None:
     cli.write(SINGLE)
     cli.invoke("teleop")
     assert cli.cmd is not None
-    assert cli.cmd[0] == "lerobot-teleoperate"
+    assert "lerobot-teleoperate" in cli.cmd
     flags = cli.flags()
     assert flags["robot.type"] == "so101_follower"
     assert flags["robot.port"] == "/dev/tty.foll"
@@ -379,7 +379,7 @@ def test_eval_against_a_server_is_accepted_by_lerobot(cli: Harness, parse: Any) 
     cli.write(SINGLE)
     cli.invoke("eval", "--server", "gpu-box", "--deployment", "demo", "--task", "pick", "--repo-id", "rollout_remote")
     assert cli.cmd is not None
-    assert cli.cmd[0] == "lerobot-rollout"
+    assert "lerobot-rollout" in cli.cmd
     assert not any(a.startswith(("--policy", "--device")) for a in cli.cmd), "the server owns policy and device"
     cfg = parse(RolloutConfig, cli.cmd)
     assert isinstance(cfg.inference, RemoteInferenceConfig)
@@ -533,3 +533,77 @@ def test_lerobot_spelled_length_flags_are_not_duplicated(cli: Harness) -> None:
 
     cli.invoke("train", "--repo-id", "demo", "--save_freq=50")
     assert [a for a in cli.cmd if a.startswith("--save_freq")] == ["--save_freq=50"]
+
+
+# --------------------------------------------------------------------------- follower guard
+
+
+def _launcher(cmd: list[str]) -> tuple[str, list[str], str]:
+    """(launcher script, its flags, lerobot command) of a command line built by so101."""
+    target = next(i for i, a in enumerate(cmd) if a.startswith("lerobot-"))
+    return Path(cmd[1]).name, cmd[2:target], cmd[target]
+
+
+@pytest.mark.parametrize(
+    ("args", "target"),
+    [
+        (["teleop"], "lerobot-teleoperate"),
+        (["record", "--task", "t", "--repo-id", "demo"], "lerobot-record"),
+        (["replay", "--repo-id", "demo"], "lerobot-replay"),
+        (["eval", "--server", "h", "--task", "t", "--repo-id", "rollout_x"], "lerobot-rollout"),
+    ],
+)
+def test_commands_that_move_the_arm_are_guarded_by_default(cli: Harness, args: list[str], target: str) -> None:
+    cli.write(SINGLE)
+    cli.invoke(*args)
+    assert cli.cmd is not None
+    assert _launcher(cli.cmd) == ("arm_guard.py", [], target)
+
+    cli.invoke(*args, "--no-guard")
+    assert cli.cmd[0] == target, "--no-guard must run plain lerobot"
+
+
+def test_guard_settings_reach_the_launcher(cli: Harness) -> None:
+    cli.write(SINGLE)
+    cli.invoke("teleop", "--sync-speed", "15", "--max-load", "70", "--no-return-home")
+    assert cli.cmd is not None
+    script, flags, _ = _launcher(cli.cmd)
+    assert script == "arm_guard.py"
+    assert flags == ["--sync-speed", "15", "--max-load", "70", "--no-return-home"]
+
+    import arm_guard
+
+    parser = __import__("argparse").ArgumentParser()
+    arm_guard.add_arguments(parser)
+    parsed = parser.parse_args(flags)
+    assert (parsed.sync_speed, parsed.max_load, parsed.no_return_home) == (15.0, 70.0, True)
+
+
+def test_local_eval_is_guarded_and_still_loads_weights_on_the_cpu(cli: Harness, tmp_path: Path) -> None:
+    ckpt = tmp_path / "ckpt"
+    ckpt.mkdir()
+    (ckpt / "config.json").write_text("{}")
+    cli.write(SINGLE)
+    cli.invoke("eval", "--policy", str(ckpt), "--task", "t", "--repo-id", "rollout_x")
+    assert cli.cmd is not None
+    assert _launcher(cli.cmd) == ("arm_guard.py", ["--cpu-load"], "lerobot-rollout")
+
+    cli.invoke("eval", "--policy", str(ckpt), "--task", "t", "--repo-id", "rollout_x", "--no-guard")
+    assert cli.cmd[1].endswith("rollout_cpu_load.py")
+
+
+def test_ee_mode_keeps_the_guard(cli: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(so101, "_urdf_path", lambda urdf=None: "/x/so101.urdf")
+    cli.write(SINGLE)
+    cli.invoke("teleop", "--ee", "--sync-speed", "20")
+    assert cli.cmd is not None
+    assert _launcher(cli.cmd) == ("ee_launch.py", ["--urdf", "/x/so101.urdf", "--sync-speed", "20"], "lerobot-teleoperate")
+
+    cli.invoke("teleop", "--ee", "--no-guard")
+    assert _launcher(cli.cmd)[1] == ["--urdf", "/x/so101.urdf", "--no-guard"]
+
+
+def test_replay_can_cap_the_step(cli: Harness) -> None:
+    cli.write(SINGLE)
+    cli.invoke("replay", "--repo-id", "demo", "--max-rel", "5")
+    assert cli.flags()["robot.max_relative_target"] == "5.0"
