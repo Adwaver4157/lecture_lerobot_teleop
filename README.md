@@ -234,6 +234,8 @@ pixi run set-camera front --remove   # drop a camera
 > **close the viewer they spawned on exit** (only that one — any viewer you had
 > open already is left alone). Pass `--keep-viewer` to keep it open for scrubbing.
 > `viz` intentionally leaves its viewer open (that's the point of inspecting).
+> The cleanup also runs when you stop with Ctrl+C. If a viewer is still left over (e.g. from
+> `viz`), `pixi run stop-viewer` closes it — it closes **every** running Rerun viewer.
 
 Any extra flags are forwarded to lerobot (e.g. `pixi run teleop --fps=30`).
 Official guide: <https://huggingface.co/docs/lerobot>.
@@ -393,9 +395,28 @@ pixi run record --task "Grab the black cube" --repo-id record-test \
   --resume --episodes 2                            # record 2 NEW episodes to replace them
 ```
 
+To compare all episodes on one screen and pick the ones to remove, use `curate`
+(no robot needed; opens in the browser):
+
+```bash
+pixi run curate --repo-id record-test   # compare, mark episodes, delete with the button on the page
+```
+
+- Overlays the end-effector (EEF) paths in 3D: the thick line is the mean over all episodes,
+  the cloud is ±1σ, the thin line is the selected episode, and the rainbow colour is the
+  progress of the motion. It also shows the camera image, each joint angle (in real seconds),
+  and per-episode length, start delay and path-shape deviation (cm).
+- Deleting is the same operation as `drop` (backup in `<name>_old`, the rest re-indexed from 0).
+- The EEF position is an **approximation** from forward kinematics on the URDF; use it to compare
+  episodes, not as an absolute measurement. The shape deviation is a hint too — watch the video
+  before deciding.
+- `--camera <name>` picks the camera, `--port` the port, `--no-open` skips opening the browser.
+  The server listens on `127.0.0.1` only; stop it with Ctrl+C.
+
 Notes (all verified on real data):
 - `drop` edits in place and keeps a backup next to the dataset (`<name>_old`);
-  delete the backup once you're happy.
+  delete the backup once you're happy. Only **one** backup is kept: the next
+  `drop` / `curate` delete overwrites it.
 - After `drop`, remaining episodes are **re-indexed from 0** — re-check with
   `viz` before dropping again.
 - With `--resume`, `--episodes N` means N **additional** episodes appended to

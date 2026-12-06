@@ -503,9 +503,13 @@ def _run(cmd: list[str], cleanup_rerun: bool = False) -> None:
     if cmd[0] == "lerobot-train":
         from train_monitor import launch
         raise typer.Exit(launch(cmd))
-    rc = subprocess.run(cmd).returncode
-    if cleanup_rerun:
-        _kill_new_rerun(before)
+    try:
+        rc = subprocess.run(cmd).returncode
+    except KeyboardInterrupt:
+        rc = 130  # Ctrl+C reached this wrapper too; the child got the same signal and is shutting down
+    finally:
+        if cleanup_rerun:
+            _kill_new_rerun(before)
     raise typer.Exit(rc)
 
 
@@ -716,6 +720,36 @@ def viz(
     """Visualize a recorded episode (frames, states, actions) in a Rerun viewer (lerobot-dataset-viz)."""
     cmd = ["lerobot-dataset-viz", "--repo-id", _resolve_repo(repo_id), "--episode-index", str(episode)]
     _run(cmd + list(ctx.args))
+
+
+@app.command("stop-viewer")
+def stop_viewer() -> None:
+    """Close every running Rerun viewer (ones left behind by teleop / record / eval / viz)."""
+    if not _rerun_pids():
+        typer.echo("No Rerun viewer is running.")
+        return
+    _kill_new_rerun(set())
+
+
+@app.command()
+def curate(
+    repo_id: str = typer.Option(..., "--repo-id", help="Dataset id ('name' → prefixed with your HF user)."),
+    camera: str = typer.Option(None, "--camera", help="Camera to show (default: the first one in the dataset)."),
+    port: int = typer.Option(0, "--port", help="Local port for the page (default: any free port)."),
+    open_browser: bool = typer.Option(True, "--open/--no-open", help="Open the page in the default browser."),
+) -> None:
+    """Compare all episodes of a local dataset in the browser and delete the bad ones.
+
+    Shows the hand path of every episode against the mean path, the raw joint angles over real
+    time and the camera view. Deleting runs the same operation as `drop` (backup in <dataset>_old).
+    """
+    import curate as curate_ui
+
+    repo = _resolve_repo(repo_id)
+    try:
+        curate_ui.serve(_dataset_root(repo), repo, camera=camera, port=port, open_browser=open_browser)
+    except (FileNotFoundError, ValueError) as e:
+        raise typer.BadParameter(str(e))
 
 
 @app.command(context_settings=PASSTHROUGH)
