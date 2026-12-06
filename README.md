@@ -49,6 +49,8 @@ The lab assumes both the leader and follower are assembled and the six motors on
 | `python` | `3.12.*` | conda-forge | Required by lerobot 0.5.x |
 | `ffmpeg` | `>=7.0,<8` | conda-forge | Video encode/decode; lerobot's decoder (`torchcodec`) supports ffmpeg ≤ 7 |
 | `lerobot[feetech,core-scripts,training]` | `==0.7.0` | PyPI | LeRobot + `rustypot` Feetech driver, record/teleop/viz scripts, training |
+| `lerobot[intelrealsense,kinematics,remote,diffusion]` | same | PyPI | RealSense cameras, end-effector space (FK / IK), policy server, Diffusion Policy ([docs/advanced.md](./docs/advanced.md)) |
+| `lerobot[smolvla,pi,groot,peft]` | same | PyPI | VLA policies; only in the separate environment `pixi run -e vla ...` |
 
 The pins are explained under [Why these versions?](#why-these-versions) below.
 
@@ -158,9 +160,15 @@ role**, after which no command needs a port or id. The saved ports live in
 `.so101_arms.json` (git-ignored, machine-local). The flow for a configured arm is
 **register port → check both arms → calibrate → teleoperate**.
 
-> The default device types are `so101_leader` / `so101_follower`. For SO-100 or
-> Koch arms, pass `--type` when registering, e.g.
+> The default device types are `so101_leader` / `so101_follower`. For SO-100
+> arms, pass `--type` when registering, e.g.
 > `pixi run set-port leader --type so100_leader`.
+> (Arms with Dynamixel servos, such as Koch, will not run: this environment does not install their driver.)
+
+> **Two leaders + two followers (bimanual)**: see [docs/bimanual.md](./docs/bimanual.md). The same commands
+> take `--side left|right` and `--bimanual`, and the single-arm registration is kept.
+> RealSense cameras, Diffusion / VLA policies, recording in end-effector space and inference on a GPU machine
+> (policy server) are covered in [docs/advanced.md](./docs/advanced.md).
 
 ### 5.1 Register each arm's port (once)
 
@@ -371,6 +379,9 @@ pixi run eval \
 - The inference device is auto-detected (`cuda` > `mps` > `cpu`); force it with `--device cuda`.
 - To run the pretrained **MolmoAct2** VLA zero-shot on an SO-101, see
   [docs/molmoact2_so101.md](./docs/molmoact2_so101.md) (separate env `pixi run -e molmoact2 ...`, NVIDIA GPU required).
+- Training policies other than ACT (`--policy diffusion` / `smolvla` / `pi0` / `pi05` / `groot`), and running the
+  policy on a GPU machine when the robot's computer has none (`pixi run policy-server` and `eval --server`):
+  see [docs/advanced.md](./docs/advanced.md).
 
 All three forward extra lerobot flags (e.g. `--dataset.episode_time_s=30`), and
 `--no-cameras` / `--no-display` behave as in `teleop`.
@@ -669,7 +680,10 @@ for everyone.
 ├── pixi.toml          # environment definition (edit this)
 ├── pixi.lock          # resolved versions for every platform (commit, don't edit)
 ├── scripts/
-│   └── so101.py       # arm CLI: set-port/check/calibrate/teleop + record/replay/viz/upload/train/eval
+│   ├── so101.py       # arm CLI: set-port/check/calibrate/teleop + record/replay/viz/upload/train/eval
+│   └── ee_launch.py   # end-effector mode (--ee): starts official commands with the kinematic steps plugged in
+├── tests/             # robot-free tests (`pixi run test`): built commands are checked with the official parser
+├── docs/              # bimanual (bimanual.md), more features (advanced.md), MolmoAct2, motor setup
 ├── .so101_arms.json   # saved per-role ports (git-ignored, created by set-port)
 ├── README.md          # this file
 └── README_ja.md       # Japanese version

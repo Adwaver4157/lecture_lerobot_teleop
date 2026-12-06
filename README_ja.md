@@ -48,6 +48,8 @@ SO-100 / SO-101 のテレオペアームで使う Feetech サーボ SDK を含�
 | `python` | `3.12.*` | conda-forge | lerobot 0.5.x が要求 |
 | `ffmpeg` | `>=7.0,<8` | conda-forge | 動画エンコード・デコード。lerobot のデコーダ(`torchcodec`)は ffmpeg ≤ 7 対応 |
 | `lerobot[feetech,core-scripts,training]` | `==0.7.0` | PyPI | LeRobot 本体 + Feetech 用ドライバ `rustypot`、収録/テレオペ/可視化スクリプト、学習 |
+| `lerobot[intelrealsense,kinematics,remote,diffusion]` | 同上 | PyPI | RealSense カメラ、手先座標（順・逆運動学）、policy server、Diffusion Policy（[docs/advanced_ja.md](./docs/advanced_ja.md)） |
+| `lerobot[smolvla,pi,groot,peft]` | 同上 | PyPI | VLA ポリシー。別環境 `pixi run -e vla ...` にだけ入る |
 
 各ピン留めの理由は下の[なぜこのバージョン？](#なぜこのバージョン)を参照してください。
 
@@ -153,8 +155,14 @@ pixi run find-cameras opencv --record-time-s 2 --output-dir outputs/cam_check
 以降のコマンドに port も id も書かずに済みます。保存先は `.so101_arms.json`（git 管理外・端末ローカル）。
 設定済みアームの流れは **ポート登録 → 両アームの応答確認 → キャリブレーション → テレオペ** です。
 
-> デフォルトの type は `so101_leader` / `so101_follower`。SO-100 や Koch の場合は登録時に
+> デフォルトの type は `so101_leader` / `so101_follower`。SO-100 の場合は登録時に
 > `--type` を渡します。例: `pixi run set-port leader --type so100_leader`。
+> （Koch など Dynamixel サーボのアームは、この環境にドライバを入れていないため動きません。）
+
+> **双腕（リーダー 2 本 + フォロワー 2 本）で動かす場合**は [docs/bimanual_ja.md](./docs/bimanual_ja.md) を参照してください。
+> 同じコマンドに `--side left|right` と `--bimanual` を付けるだけで、単腕の登録はそのまま残ります。
+> RealSense カメラ・Diffusion / VLA ポリシー・手先座標での記録・GPU マシンでの推論（policy server）は
+> [docs/advanced_ja.md](./docs/advanced_ja.md) にまとめています。
 
 ### 5.1 各アームのポートを登録（一度だけ）
 
@@ -354,6 +362,9 @@ pixi run eval \
 - 推論デバイスは自動で選びます（`cuda` > `mps` > `cpu`）。明示するなら `--device cuda`。
 - 学習済み VLA の **MolmoAct2** をそのまま SO-101 で動かす手順は
   [docs/molmoact2_so101_ja.md](./docs/molmoact2_so101_ja.md) を参照（別環境 `pixi run -e molmoact2 ...`、NVIDIA GPU 必須）。
+- ACT 以外のポリシー（`--policy diffusion` / `smolvla` / `pi0` / `pi05` / `groot`）の学習と、
+  ロボット側の PC に GPU が無いときに GPU マシンで推論する方法（`pixi run policy-server` と `eval --server`）は
+  [docs/advanced_ja.md](./docs/advanced_ja.md) を参照。
 
 3 つとも追加の lerobot フラグをそのまま渡せます（例: `--dataset.episode_time_s=30`）。
 `--no-cameras` / `--no-display` はテレオペと同じ挙動です。
@@ -625,7 +636,10 @@ pixi update lerobot    # 特定のパッケージだけ更新
 ├── pixi.toml          # 環境定義（編集するのはこちら）
 ├── pixi.lock          # 全プラットフォーム向けの解決済みバージョン（編集せずコミット）
 ├── scripts/
-│   └── so101.py       # アーム CLI: set-port/check/calibrate/teleop + record/replay/viz/upload/train/eval
+│   ├── so101.py       # アーム CLI: set-port/check/calibrate/teleop + record/replay/viz/upload/train/eval
+│   └── ee_launch.py   # 手先座標モード（--ee）用: 公式コマンドに運動学ステップを差し込んで起動
+├── tests/             # ロボット不要のテスト（`pixi run test`）: 組み立てたコマンドを公式パーサで検証
+├── docs/              # 双腕（bimanual_ja.md）・追加機能（advanced_ja.md）・MolmoAct2・モーター設定
 ├── .so101_arms.json   # 役割ごとの保存ポート（git 管理外・set-port で生成）
 ├── README.md          # 英語版
 └── README_ja.md       # このファイル
