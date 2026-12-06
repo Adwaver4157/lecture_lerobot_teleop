@@ -335,9 +335,10 @@ pixi run train --repo-id record-test          # ACT、device は自動判定（m
 
 - 既定: `--policy act`、`--job-name <policy>_<dataset>`、`--output-dir outputs/train/<job>`、
   Hub push なし、W&B なし。
-- 学習量: `--steps N` で総学習ステップ数を指定します（例:
-  `pixi run train --repo-id record-test --steps 20000`）。関連: `--batch-size`、
-  `--save-freq`（N ステップごとにチェックポイント保存）。その他の lerobot フラグも素通しできます
+- 学習量: 既定は **1000 ステップ**で、チェックポイントは **500 と 1000** の 2 回保存します（実習時間に収まる長さ。
+  LeRobot 本来の既定は 100,000 ステップ）。本番の学習は `--steps N` で伸ばします（例:
+  `pixi run train --repo-id record-test --steps 20000`）。保存は指定が無ければ常に「中間と最後」の 2 回で、
+  `--save-freq N` で N ステップごとに変えられます。関連: `--batch-size`。その他の lerobot フラグも素通しできます
   （例: `--log_freq=100 --env_eval_freq=0`）。
 - オプション: `--policy diffusion|smolvla|…`、`--device cuda|mps|cpu`、`--trackio`、
   `--push-repo-id my_policy`。再開は

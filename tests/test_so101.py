@@ -502,3 +502,34 @@ def test_a_command_that_ignores_ctrl_c_is_stopped(monkeypatch: pytest.MonkeyPatc
     proc = _FakeProc([KeyboardInterrupt(), stuck, 143])
     assert so101._wait(proc, grace_s=0.01) == 143  # type: ignore[arg-type]
     assert proc.signals == ["terminate"]
+
+
+# --------------------------------------------------------------------------- training length
+
+
+def test_train_defaults_to_1000_steps_with_checkpoints_at_500_and_1000(cli: Harness) -> None:
+    cli.invoke("train", "--repo-id", "demo")
+    flags = cli.flags()
+    assert flags["steps"] == "1000"
+    assert flags["save_freq"] == "500"
+
+
+def test_checkpoint_interval_follows_the_requested_length(cli: Harness) -> None:
+    cli.invoke("train", "--repo-id", "demo", "--steps", "20000")
+    assert cli.flags()["save_freq"] == "10000"
+
+    cli.invoke("train", "--repo-id", "demo", "--steps", "20000", "--save-freq", "2000")
+    assert cli.flags()["save_freq"] == "2000"
+
+    cli.invoke("train", "--repo-id", "demo", "--steps", "1")
+    assert cli.flags()["save_freq"] == "1", "lerobot rejects an interval of 0"
+
+
+def test_lerobot_spelled_length_flags_are_not_duplicated(cli: Harness) -> None:
+    cli.invoke("train", "--repo-id", "demo", "--steps=300")
+    assert cli.cmd is not None
+    assert [a for a in cli.cmd if a.startswith("--steps")] == ["--steps=300"]
+    assert cli.flags()["save_freq"] == "150"
+
+    cli.invoke("train", "--repo-id", "demo", "--save_freq=50")
+    assert [a for a in cli.cmd if a.startswith("--save_freq")] == ["--save_freq=50"]

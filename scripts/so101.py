@@ -95,6 +95,10 @@ URDF_NAME = "so101_new_calib.urdf"
 SEMANTICS_JOINTS = "so_follower.joint_position_degrees"
 POLICY_SERVER_PORT = 7447  # lerobot's default (`--inference.endpoint=tcp/127.0.0.1:7447`)
 
+# Default training length: short enough for a hands-on session. lerobot's own default (100000)
+# does not finish on a laptop; pass --steps for a real run.
+TRAIN_STEPS = 1000
+
 # How each policy is fine-tuned from its official base model: "path" loads config + weights
 # (`--policy.path`); "pretrained_path" builds the config from the dataset and loads only the
 # weights (`--policy.type` + `--policy.pretrained_path`). GR00T is absent on purpose: it
@@ -979,9 +983,9 @@ def train(
     device: str = typer.Option(None, "--device", help="cuda / mps / cpu (auto-detected if omitted)."),
     job_name: str = typer.Option(None, "--job-name", help="Defaults to <policy>_<dataset>."),
     output_dir: str = typer.Option(None, "--output-dir", help="Defaults to outputs/train/<job-name>."),
-    steps: int = typer.Option(None, "--steps", help="Total number of training steps (lerobot's default depends on the policy)."),
+    steps: int = typer.Option(TRAIN_STEPS, "--steps", help="Total number of training steps."),
     batch_size: int = typer.Option(None, "--batch-size", help="Training batch size."),
-    save_freq: int = typer.Option(None, "--save-freq", help="Save a checkpoint every N steps."),
+    save_freq: int = typer.Option(None, "--save-freq", help="Save a checkpoint every N steps (default: half of --steps, i.e. at the midpoint and at the end)."),
     trackio: bool = typer.Option(False, "--trackio/--no-trackio", help="Log metrics with trackio (lerobot >=0.6 replaced Weights & Biases with it)."),
     push_repo_id: str = typer.Option(None, "--push-repo-id", help="Hub repo to push the trained policy (omit to keep it local)."),
     resume: str = typer.Option(None, "--resume", help="Resume from a checkpoint dir or its train_config.json."),
@@ -1024,8 +1028,14 @@ def train(
         f"--policy.device={device or _auto_device()}",
         f"--trackio.enable={'true' if trackio else 'false'}",
     ]
-    if steps is not None:
+    # Flags typed in lerobot's own spelling after the command win over the wrapper's defaults.
+    raw_steps = next((a.split("=", 1)[1] for a in ctx.args if a.startswith("--steps=")), None)
+    if raw_steps is None:
         cmd.append(f"--steps={steps}")
+    if save_freq is None and not any(a.startswith("--save_freq") for a in ctx.args):
+        # Two checkpoints per run: lerobot's 20000 would never trigger in a short run,
+        # and a small fixed interval would fill the disk in a long one.
+        save_freq = max(1, int(raw_steps or steps) // 2)
     if batch_size is not None:
         cmd.append(f"--batch_size={batch_size}")
     if save_freq is not None:

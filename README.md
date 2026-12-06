@@ -348,9 +348,10 @@ pixi run train --repo-id record-test          # ACT; device auto-detected (mps/c
 
 - Defaults: `--policy act`, `--job-name <policy>_<dataset>`,
   `--output-dir outputs/train/<job>`, no Hub push, no W&B.
-- Training length: `--steps N` sets the total number of training steps (e.g.
-  `pixi run train --repo-id record-test --steps 20000`). Related: `--batch-size`,
-  `--save-freq` (checkpoint every N steps). Any other lerobot flag is forwarded
+- Training length: the default is **1000 steps**, with checkpoints saved at **500 and 1000** (short enough for a
+  hands-on session; LeRobot's own default is 100,000 steps). Use `--steps N` for a real run (e.g.
+  `pixi run train --repo-id record-test --steps 20000`). Unless told otherwise two checkpoints are saved, at the
+  midpoint and at the end; `--save-freq N` saves every N steps instead. Related: `--batch-size`. Any other lerobot flag is forwarded
   too (e.g. `--log_freq=100 --env_eval_freq=0`).
 - Options: `--policy diffusion|smolvla|…`, `--device cuda|mps|cpu`, `--trackio`,
   `--push-repo-id my_policy`. Resume with
